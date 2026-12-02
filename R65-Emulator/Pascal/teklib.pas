@@ -47,32 +47,48 @@ begin
   write(@PLOTTER,chr(27),chr(12));
 end;
 
+func _trystarttek:boolean;
+{************************}
+{ Check presence of Tektronix terminal
+  and clear screen.
+  Return false if not available. }
+
+mem
+{$I IHIDDENMEM:P}
+
+begin
+  emucom:=11;
+  if emures<>0 then
+    _trystarttek:=false
+  else begin
+    _clearscreen;
+    _trystarttek:=true
+  end;
+end {_trystarttek};
+
+
 proc _starttek;
 {*************}
-{  Check presense of Tektronix terminal and
-   clear screen}
+{ Check presence of Tektronix terminal
+  and clear screen. Abort if not available. }
 
 const STOPCODE = $2010;
       NORVID   = chr($0b);
       INVVID   = chr($0e);
-mem
-{$I IHIDDENMEM:P}
 
-begin {starttek}
-  emucom := 11;
-  if emures <> 0 then begin
-    writeln(INVVID, 'tek4010 not running');
+begin
+  if not _trystarttek then begin
+    writeln(INVVID,'tek4010 not running');
     writeln('Quit R65 and restart it with "tekR65"',
           NORVID);
-  call(STOPCODE);
+    call(STOPCODE);
   end;
-   _clearscreen;
-end {starttek};
+end {_starttek};
 
 proc _endtek;
 {***********}
 begin
-  write(@PLOTTER,chr($31));
+  write(@PLOTTER,chr($1f));
 end;
 
 proc _startdraw(x1,y1:integer);
