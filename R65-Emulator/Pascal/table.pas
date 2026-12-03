@@ -6,7 +6,7 @@
 
 program table;
 uses syslib, arglib, strlib, striolib, txtgrlib,
-     mouselib,writelib;
+     mouselib, writelib, teklib;
 
 const
   MAXROWS     = 100;
@@ -38,6 +38,12 @@ const
   CQUIT   = chr($11);  { Ctrl+Q: save and quit }
   CKILL   = chr($0b);  { Ctrl+K: quit without saving }
   CPRINT  = chr($10);  { Ctrl+P: print table }
+  CGRAPH  = chr($07);  { Ctrl+G: Tektronix graph }
+
+  XLEFT   = 150;
+  XRIGHT  = 983;
+  YBOTTOM = 100;
+  YTOP    = 700;
 
 mem LEDREG=$1432: array[7] of char&;
 
@@ -63,6 +69,413 @@ var f:                  file;
     totalrow:           cpnt;
     datalines:          integer;
     status:             char;
+
+{$I ITEKPLOT:P}
+
+func fabs(x:real):real;
+{*********************}
+begin
+  if x<0. then fabs:=-x else fabs:=x;
+end;
+
+proc normalize(vmin,vmax:real;
+               includezero:boolean;
+               var amin,amax,step:real);
+{*************************************}
+{ Calculate normalized axis limits
+  and tick interval.
+  Tick intervals are 1, 2 or 5 times
+  a power of ten.
+  Include zero if requested.
+  Always produce a nonzero range. }
+
+var lo,hi,r,p,t:real;
+begin
+  lo:=vmin;
+  hi:=vmax;
+
+  { Accept reversed limits }
+  if lo>hi then begin
+    t:=lo;
+    lo:=hi;
+    hi:=t;
+  end;
+
+  { Include zero if requested }
+  if includezero then begin
+    if lo>0.0 then lo:=0.0;
+    if hi<0.0 then hi:=0.0;
+  end;
+
+  { Handle identical limits }
+  if lo=hi then begin
+    if lo=0.0 then
+      hi:=1.0
+    else begin
+      t:=fabs(lo)/10.0;
+      lo:=lo-t;
+      hi:=hi+t;
+    end;
+  end;
+
+  { Desired tick interval }
+  r:=(hi-lo)/5.0;
+
+  { Find power of ten }
+  p:=1.0;
+  while r>=10.0 do begin
+    r:=r/10.0;
+    p:=p*10.0;
+  end;
+  while r<1.0 do begin
+    r:=r*10.0;
+    p:=p/10.0;
+  end;
+
+  { Select tick interval }
+  if r<=1.0 then step:=p
+  else if r<=2.0 then step:=2.0*p
+  else if r<=5.0 then step:=5.0*p
+  else step:=10.0*p;
+
+  { Protect floor against integer overflow }
+  while (fabs(lo/step)>32000.0) or
+        (fabs(hi/step)>32000.0) do
+    step:=10.0*step;
+
+  { Round limits outwards }
+  amin:=conv(floor(lo/step))*step;
+  amax:=-conv(floor(-hi/step))*step;
+
+  { Ensure nonzero axis range }
+  if amax<=amin then
+    amax:=amin+step;
+
+end {normalize};
+
+func scale(v,vmin,vmax:real;
+           pmin,pmax:integer):integer;
+{************************************}
+{ Convert real value v to an integer
+  screen coordinate.
+  Limit result to screen interval.
+  Avoid division by zero. }
+
+var r:real;
+begin
+  if vmax<=vmin then
+    scale:=pmin
+  else if v<=vmin then
+    scale:=pmin
+  else if v>=vmax then
+    scale:=pmax
+  else begin
+    r:=(v-vmin)/(vmax-vmin);
+    scale:=pmin+floor(r*conv(pmax-pmin)+0.5);
+  end;
+end {scale};
+
+proc formataxislabel(s:cpnt;
+                     v,step:real;
+                     decimal:boolean);
+{**********************************}
+{ Format a numeric axis label.
+  Determine decimal places from step.
+  If decimal is true, avoid
+  exponential notation for large
+  multiples of powers of ten. }
+
+var r,t:real;
+    d,n,i:integer;
+begin
+  _strcpy('',s);
+
+  r:=v;
+  t:=fabs(step);
+  d:=0;
+  n:=0;
+
+  { Determine decimal places }
+
+  if t>0.0 then begin
+    while (t<0.99999) and (d<3) do begin
+      t:=t*10.0;
+      d:=d+1;
+    end;
+  end;
+
+  { Avoid exponential notation
+    for large decimal values }
+
+  if decimal and (d=0) then begin
+    while (fabs(r)>=99999.5) and
+          (t>=9.99999) do begin
+      r:=r/10.0;
+      t:=t/10.0;
+      n:=n+1;
+    end;
+  end;
+
+  { Format number }
+
+  write(@s,r:0:d);
+
+  { Restore trailing zeros }
+
+  for i:=1 to n do
+    write(@s,'0');
+
+end {formataxislabel};
+
+{proc drawxaxis(amin,amax,step:real);}
+{********************************}
+{ var v:real;
+    x,i,n,tick,ylabel:integer;
+    s:cpnt;
+begin
+  if (step<=0.0) or (amax<=amin) then
+    exit;
+
+  s:=_new;
+
+  tick:=floor(charheight/2.0+0.5);
+  ylabel:=YBOTTOM-tick-floor(charheight+0.5);
+
+  n:=floor((amax-amin)/step+0.5);
+
+  for i:=0 to n do begin
+    v:=amin+conv(i)*step;
+    x:=scale(v,amin,amax,XLEFT,XRIGHT);
+
+    _drawvector(x,YBOTTOM,x,YBOTTOM-tick);
+    if (i>0) and (i<n) then begin
+      _setlinemode(DOTTED);
+      _drawvector(x,YBOTTOM,x,YTOP);
+      _setlinemode(SOLID);
+    end;
+
+    formataxislabel(s,v,step,true);
+    plotstr(s,x,ylabel,CENTER);
+  end;
+
+  _release(s);
+end; } {drawxaxis}
+
+proc drawyaxis(amin,amax,step:real);
+{********************************}
+var v:real;
+    y,i,n,tick,xlabel:integer;
+    s:cpnt;
+begin
+  if (step<=0.0) or (amax<=amin) then
+    exit;
+
+  s:=_new;
+
+  tick:=floor(charheight/2.0+0.5);
+  xlabel:=XLEFT-tick-floor(charwidth/2.0+0.5);
+
+  n:=floor((amax-amin)/step+0.5);
+
+  for i:=0 to n do begin
+    v:=amin+conv(i)*step;
+    y:=scale(v,amin,amax,YBOTTOM,YTOP);
+
+    _drawvector(XLEFT-tick,y,XLEFT,y);
+    if (i>0) and (i<n) then begin
+      _setlinemode(DOTTED);
+      _drawvector(XLEFT,y,XRIGHT,y);
+      _setlinemode(SOLID);
+    end;
+
+    formataxislabel(s,v,step,true);
+    plotstr(s,xlabel,y,RIGHT);
+  end;
+
+  _release(s);
+end {drawyaxis};
+
+func fieldreal(p0:cpnt):real;
+{***************************}
+var a:real;
+    negative:boolean;
+    p: cpnt;
+begin
+  a:=0.0;
+  p:=p0;
+  negative:=p[0]='-';
+  if negative then p:=p+1;
+
+  while (p[0]<>',') and (p[0]<>ENDMARK) do begin
+    if p[0]<>'.' then
+      a:=a*10.0+conv(ord(p[0])-ord('0'));
+    p:=p+1;
+  end;
+
+  a:=a/100.0;
+
+  if negative then a:=-a;
+  fieldreal:=a;
+end;
+
+func getplotvalue(i,j:integer;
+                  var v:real):boolean;
+{**********************************}
+{ Get numeric value from row i,
+  column j. Return false if empty. }
+
+var p:cpnt;
+begin
+  p:=datarow[i]+(colx[j]-1);
+
+  while p[0]=' ' do p:=p+1;
+
+  if (p[0]=',') or (p[0]=ENDMARK) then
+    getplotvalue:=false
+  else begin
+    v:=fieldreal(p);
+    getplotvalue:=true;
+  end;
+end {getplotvalue};
+
+proc drawtablexaxis(spacing:real);
+{*******************************}
+var i,k,x,tick,ylabel,interval:integer;
+    distance:real;
+    s,p:cpnt;
+begin
+  s:=_new;
+
+  tick:=floor(charheight/2.0+0.5);
+  ylabel:=YBOTTOM-tick-floor(charheight+0.5);
+
+  { Calculate minimum label interval }
+
+  distance:=conv(colsize[0]+6)*charwidth;
+  interval:=floor(distance/spacing)+1;
+
+  { Draw ticks and labels }
+
+  i:=0;
+  while i<nrows do begin
+
+    x:=XLEFT+floor((conv(i)+0.5)*spacing+0.5);
+
+    { Copy field from column 1 }
+
+    p:=datarow[i]+(colx[0]-1);
+    _strcpy('',s);
+
+    for k:=0 to colsize[1]-1 do
+      write(@s,p[k]);
+
+    { Draw tick and label }
+
+    _drawvector(x,YBOTTOM,x,YBOTTOM-tick);
+    plotstr(s,x,ylabel,CENTER);
+
+    i:=i+interval;
+  end;
+
+  _release(s);
+
+end {drawtablexaxis};
+
+proc drawtabletitle(j:integer);
+{****************************}
+var p:cpnt;
+begin
+  p:=titles+(colx[j]-1);
+  plotstr(p,(XLEFT+XRIGHT) div 2,
+           (YTOP+MAXY) div 2,CENTER);
+end {drawtabletitle};
+
+proc plotcolumn(j:integer);
+{*************************}
+var i,x,y,yzero,barwidth:integer;
+    xl,xr:integer;
+    v,vmin,vmax:real;
+    ymin,ymax,ystep:real;
+    spacing:real;
+    found:boolean;
+begin
+  { Check column type }
+
+  if (coltype[j]<>T_REAL) and
+     (coltype[j]<>T_SUM) then
+    exit;
+
+  { Find minimum and maximum }
+
+  found:=false;
+
+  for i:=0 to nrows-1 do begin
+    if getplotvalue(i,j,v) then begin
+      if not found then begin
+        vmin:=v;
+        vmax:=v;
+        found:=true;
+      end
+      else begin
+        if v<vmin then vmin:=v;
+        if v>vmax then vmax:=v;
+      end;
+    end;
+  end;
+
+  if not found then exit;
+
+  { Start Tektronix terminal }
+
+  if not _trystarttek then exit;
+
+  plotchsize(2);
+
+  { Normalize vertical axis }
+
+  normalize(vmin,vmax,true,
+            ymin,ymax,ystep);
+
+  { Draw frame and vertical axis }
+
+  _drawrectangle(XLEFT,YBOTTOM,XRIGHT,YTOP);
+  drawtabletitle(j);
+  drawyaxis(ymin,ymax,ystep);
+
+  { Calculate column geometry }
+
+  spacing:=conv(XRIGHT-XLEFT)/conv(nrows);
+  barwidth:=floor(0.75*spacing+0.5);
+
+  drawtablexaxis(spacing);
+
+  yzero:=scale(0.0,ymin,ymax,YBOTTOM,YTOP);
+
+  { Draw columns }
+
+  for i:=0 to nrows-1 do begin
+    if getplotvalue(i,j,v) then begin
+
+      x:=XLEFT+floor((conv(i)+0.5)*spacing+0.5);
+      y:=scale(v,ymin,ymax,YBOTTOM,YTOP);
+
+      xl:=x-barwidth div 2;
+      xr:=xl+barwidth;
+
+      if y>yzero then
+        _drawrectangle(xl,yzero,xr,y)
+      else if y<yzero then
+        _drawrectangle(xl,y,xr,yzero);
+
+    end;
+  end;
+
+  { Park cursor }
+
+  _moveto(0,MAXY-25);
+  _endtek;
+
+end {plotcolumn};
 
 proc signalerror; forward;
 
@@ -586,29 +999,6 @@ begin
     for k:=0 to n-1 do
       totalrow[start+colsize[j]-n+k]:=a[k];
   end;
-end;
-
-func fieldreal(p0:cpnt):real;
-{***************************}
-var a:real;
-    negative:boolean;
-    p: cpnt;
-begin
-  a:=0.0;
-  p:=p0;
-  negative:=p[0]='-';
-  if negative then p:=p+1;
-
-  while (p[0]<>',') and (p[0]<>ENDMARK) do begin
-    if p[0]<>'.' then
-      a:=a*10.0+conv(ord(p[0])-ord('0'));
-    p:=p+1;
-  end;
-
-  a:=a/100.0;
-
-  if negative then a:=-a;
-  fieldreal:=a;
 end;
 
 proc writetrend(j:integer; b0:real);
@@ -1778,6 +2168,9 @@ begin
 
       CPRINT:
           printtable;
+
+      CGRAPH:
+          plotcolumn(curcol);
 
       CQUIT: begin
           if modified then save;
