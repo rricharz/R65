@@ -268,8 +268,6 @@ begin {main}
 
 { compute number of columns and spaces between them }
   ncol:=48 div (maxlen+3);
-  if nument<8 then ncol:=2
-  else if nument<8 then ncol:=1;
   nspaces:=(48 div ncol)-maxlen-1;
   lines:=nument div ncol;
 
