@@ -7,725 +7,725 @@
    7     4 [  0] {$R-}
    8     4 [  0] 
    9     4 [  0] uses syslib, arglib, strlib, filelib, writelib,
-  10  5841 [121]      mouselib;
-  11  6028 [124] 
-  12  6028 [124] const title='R65 PEDIT 3.0'; {max 20 chars}
-  13  6045 [125] 
-  14  6045 [125]     maxlines= 310;      xmax   = 56;
-  15  6045 [127]     scrlins = 16;       mlenght= 19;
-  16  6045 [129]     inpx    = 37;       marked = 58;
-  17  6045 [131]     eol     = chr($00); ESC    = chr($00);
-  18  6045 [133]     rdown   = chr($02); rup    = chr($08);
-  19  6045 [135]     pgdown  = chr($14); pgup   = chr($12);
-  20  6045 [137]     cdown   = chr($18); cup    = chr($1a);
-  21  6045 [139]     pgend   = chr($10); clrscr = chr($11);
-  22  6045 [141]     clrlin  = chr($17); cleft  = chr($03);
-  23  6045 [143]     inschr  = chr($15); delchr = chr($19);
-  24  6045 [145]     rubout  = chr($7f); cright = chr($16);
-  25  6045 [147]     realESC = chr(27);
-  26  6045 [148] 
-  27  6045 [148] mem curlin  = $ed: integer&;
-  28  6045 [149]     curpos  = $ee: integer&;
-  29  6045 [150]     filcyc  = $311: integer&;
-  30  6045 [151]     video   = $400: array[900] of char&;
-  31  6045 [152]     topi    = $400: array[xmax] of integer&;
-  32  6045 [153]     topc    = $400: array[xmax] of char&;
-  33  6045 [154] 
-  34  6045 [154] 
-  35  6045 [154] var line,nlines,topline,ig,dummy: integer;
-  36  6045 [159]     name: array[15] of char;
-  37  6045 [160]     fno: file;
-  38  6045 [161]     chi : char;
-  39  6045 [162]     cyclus,drive,mark,nmarks,savecx: integer;
-  40  6045 [167]     default, isEOF, stop: boolean;
-  41  6045 [170]     fs: cpnt;
-  42  6045 [171]     linepnt: array[maxlines] of cpnt;
-  43  6045 [172]     relpnt:  integer;
-  44  6045 [173]     stemp,stemp2: cpnt;
-  45  6045 [175]     newlineno: integer;
-  46  6045 [176] 
-  47  6045 [176] func printable(ch:char):boolean;
-  48  6045 [179] begin
-  49  6045 [179]   printable:=((ord(ch)>=$20) and (ord(ch)<=$7e))
-  50  6064 [179]     and (ch<>rubout);
-  51  6072 [179] end;
-  52  6077 [179] 
-  53  6078 [178] proc putontop(s:cpnt;pos:integer;inv:boolean);
-  54  6078 [182] var i:integer;
-  55  6081 [183] begin
-  56  6081 [183]   i:=0; { faster version: if not in loop }
-  57  6089 [183]   if inv then while s[i]<>ENDMARK do begin
-  58  6112 [183]     topi[i+pos]:=ord(s[i]) or 128; i:=i+1;
-  59  6147 [183]   end else while s[i]<>ENDMARK do begin
-  60  6174 [183]     topc[i+pos]:=s[i]; i:=i+1;
-  61  6206 [183]   end;
-  62  6211 [183] end;
-  63  6214 [183] 
-  64  6215 [179] proc release(p:cpnt);
-  65  6215 [181] begin
-  66  6215 [181]   linepnt[relpnt]:=p; relpnt:=relpnt-1;
-  67  6238 [181] end;
-  68  6243 [181] 
-  69  6244 [180] proc setnumlin(l,c:integer);
-  70  6244 [183] mem numlin=$1789: integer&;
-  71  6247 [184]     numchr=$178a: integer&;
-  72  6247 [185] begin
-  73  6247 [185]   numlin:=l; numchr:=c;
-  74  6258 [185] end;
-  75  6267 [185] 
-  76  6268 [181] func disprow:integer;
-  77  6268 [183] begin
-  78  6268 [183]   disprow:=line-topline+1;
-  79  6284 [183] end;
-  80  6289 [183] 
-  81  6290 [183] proc goto(xpos, ypos: integer);
-  82  6290 [186] begin
-  83  6290 [186]   curlin:=ypos; { top on line 2 }
-  84  6303 [186]   if curlin>15 then curlin:=15;
-  85  6314 [186]   curpos:=xpos-1;
-  86  6324 [186] end;
-  87  6329 [186] 
-  88  6330 [184] proc clrmessage;
-  89  6330 [185] var i:integer;
-  90  6333 [186] begin
-  91  6333 [186]   for i:=inpx-1 to xmax-1 do topi[i]:=128;
-  92  6364 [186] end;
-  93  6385 [186] 
-  94  6386 [185] proc showerror(s:cpnt);
-  95  6386 [187] var i: integer;
-  96  6389 [188]     ch: char;
-  97  6389 [189] begin
-  98  6389 [189]   clrmessage;
-  99  6395 [189]   putontop(s,36,true);
- 100  6409 [189]   read(@KEY,ch);
- 101  6417 [189]   clrmessage;
- 102  6422 [189] end;
- 103  6422 [189] 
- 104  6423 [186] func rnew:cpnt;
- 105  6423 [188] var i:integer;
- 106  6426 [189]     s:cpnt;
- 107  6426 [190] begin
- 108  6426 [190]   if relpnt<maxlines-1 then begin
- 109  6439 [190]     relpnt:=relpnt+1; s:=linepnt[relpnt];
- 110  6457 [190]   end else if nlines<maxlines-1 then s:=_new
- 111  6482 [190]   else s:=nil;
- 112  6497 [190]   rnew:=s;
- 113  6501 [190]   if s<>nil then begin
- 114  6516 [190]     for i:=0 to xmax-1 do s[i]:=' ';
- 115  6545 [190]     s[xmax]:=ENDMARK;
- 116  6567 [190]     s[marked]:=chr(0);
- 117  6575 [190]   end;
- 118  6580 [190]   if nlines>maxlines-5 then
- 119  6589 [190]     showerror('Warning: Low memory');
- 120  6622 [190] end;
- 121  6622 [190] 
- 122  6623 [188] proc newline;
- 123  6623 [189] begin
- 124  6623 [189]   linepnt[nlines]:=rnew;
- 125  6638 [189]   nlines:=nlines+1;
- 126  6648 [189] end;
- 127  6653 [189] 
- 128  6654 [189] 
- 129  6654 [189] func isnumber(ci:integer):boolean;
- 130  6654 [192] begin
- 131  6654 [192]   isnumber:=(ci>=ord('0')) and (ci<=ord('9'))
- 132  6672 [192] end;
- 133  6678 [192] 
- 134  6679 [191] proc getinput(var c:char;var n:integer; s:cpnt);
- 135  6679 [195] { get input line on top and analyze it }
- 136  6679 [195] var i,j,stop0:integer; ch: char;
- 137  6682 [199] begin
- 138  6682 [199]   goto(inpx,0); write(chr(ord(':') or 128));
- 139  6701 [199]   {read input}
- 140  6701 [199]   read(@KEY,ch); i:=0;
- 141  6712 [199]   while (ch<>chr(13)) and (ch<>ESC) do begin
- 142  6735 [199]     if (ch=rubout) then begin
- 143  6742 [199]       if i>0 then i:=i-1; goto(i+inpx+1,0);
- 144  6784 [199]       write(chr(ord(' ') or 128),cleft);
- 145  6794 [199]     end else if (ch>=' ') and (ch<=chr($7d)) and
- 146  6812 [199]       (inpx+i<xmax-1) then begin
- 147  6827 [199]       goto(i+inpx+1,0);
- 148  6848 [199]       write(chr(ord(ch) or 128)); i:=i+1;
- 149  6863 [199]     end;
- 150  6868 [199]     read(@KEY,ch);
- 151  6876 [199]   end;
- 152  6877 [199]   stop0:=i+inpx; n:=0; s[0]:=ENDMARK; c:=ENDMARK;
- 153  6907 [199]   {set c}
- 154  6911 [199]   if stop0<=inpx then exit;
- 155  6922 [199]   c:=chr(topi[inpx] and 127);
- 156  6932 [199]   {set n}
- 157  6937 [199]   if stop0<inpx+1 then exit;
- 158  6951 [199]   i:=inpx+1;
- 159  6955 [199]   while isnumber(topi[i] and 127) and
- 160  6980 [199]       (i<stop0) do begin
- 161  6993 [199]     n:=10*n+(topi[i] and 127)-ord('0');
- 162  7015 [199]     i:=i+1;
- 163  7026 [199]   end;
- 164  7031 [199]   j:=0;
- 165  7036 [199]   while i<=stop0 do begin
- 166  7052 [199]     s[j]:=chr(topi[i] and 127); i:=i+1; j:=j+1;
- 167  7090 [199]   end;
- 168  7095 [199]   s[j]:=ENDMARK;
- 169  7104 [199] end;
- 170  7108 [199] 
- 171  7109 [192] proc showline(pnt:cpnt; y: integer);
- 172  7109 [195] var lstart,pos: integer;
- 173  7112 [197] begin
- 174  7112 [197]   lstart:=y*xmax;
- 175  7120 [197]   if (pnt=nil) then
- 176  7132 [197]    for pos:=0 to xmax-1 do
- 177  7145 [197]     video[lstart+pos]:=' '
- 178  7164 [197]   else begin
- 179  7190 [197]     pos:=0;
- 180  7192 [197]     while (pos<xmax) and (pnt[pos]<>ENDMARK) do begin
- 181  7220 [197]       video[lstart+pos]:=pnt[pos]; pos:=pos+1
- 182  7250 [197]     end;
- 183  7257 [197]     while pos<xmax do begin
- 184  7270 [197]       video[lstart+pos]:=' '; pos:=pos+1
- 185  7292 [197]     end
- 186  7294 [197]   end;
- 187  7302 [197] end;
- 188  7302 [197] 
- 189  7303 [193] proc showtop;
- 190  7303 [194] begin
- 191  7303 [194]   _intstr(line,stemp,3); putontop(stemp,5,true);
- 192  7338 [194]   _intstr(nlines-1,stemp,3); putontop(stemp,12,true);
- 193  7371 [194] end;
- 194  7371 [194] 
- 195  7372 [194] proc showall;
- 196  7372 [195] var lstart,y,i,l: integer;
- 197  7375 [199] begin
- 198  7375 [199]   showtop;
- 199  7381 [199]   for y:=1 to scrlins-1 do begin
- 200  7401 [199]     l:=topline-1+y; lstart:=y*xmax;
- 201  7423 [199]     if l<nlines then
- 202  7432 [199]       showline(linepnt[l],y)
- 203  7448 [199]     else
- 204  7458 [199]       for i:=0 to xmax-1 do
- 205  7471 [199]         video[lstart+i]:=' ';
- 206  7492 [199]   end;
- 207  7513 [199] end;
- 208  7527 [199] 
- 209  7528 [195] proc updline(pnt: cpnt; lstart:integer);
- 210  7528 [198] var pos: integer;
- 211  7531 [199] begin
- 212  7531 [199]   for pos:=0 to xmax-1 do
- 213  7543 [199]     pnt[pos]:=video[lstart+pos];
- 214  7569 [199] end;
- 215  7589 [199] 
- 216  7590 [196] func lastpos(l:integer):integer;
- 217  7590 [199] { returns -1 if line empty }
- 218  7590 [199] var endpos:integer;
- 219  7593 [200]     s:cpnt;
- 220  7593 [201] begin
- 221  7593 [201]   endpos:=xmax-1;
- 222  7599 [201]   s:=linepnt[l];
- 223  7608 [201]   while (chr(ord(s[endpos]) and $7f)=' ')
- 224  7632 [201]     and (endpos>0) do endpos:=endpos-1;
- 225  7650 [201]   if (endpos=0) and (chr(ord(s[endpos]) and $7f)=' ')
- 226  7681 [201]   then endpos:=-1;
- 227  7688 [201]   lastpos:=endpos;
- 228  7693 [201] end;
- 229  7701 [201] 
- 230  7702 [198] proc chkline;
- 231  7702 [199] begin
- 232  7702 [199]   if line<1 then line:=1
- 233  7717 [199]   else if line>nlines-1 then line:=nlines-1;
- 234  7747 [199] end;
- 235  7752 [199] 
- 236  7753 [199] proc chktop(show: boolean);
- 237  7753 [201] var savetop,bottom:integer;
- 238  7756 [203] begin
- 239  7756 [203]   savetop:=topline; bottom:=topline+scrlins-1;
- 240  7775 [203]   if line<topline then topline:=line;
- 241  7792 [203]   { keep cursor above bottom line, if possible }
- 242  7800 [203]   if line>=bottom-1 then
- 243  7810 [203]     topline:=line-scrlins+3;
- 244  7824 [203]   if show and (savetop<>topline) then showall;
- 245  7850 [203] end;
- 246  7850 [203] 
- 247  7851 [200] proc delline;
- 248  7851 [201] var i:integer; savpnt:cpnt;
- 249  7854 [203] begin
- 250  7854 [203]   chkline; savpnt:=linepnt[line];
- 251  7864 [203]   if line<mark then mark:=mark-1;
- 252  7890 [203]   for i:=line to nlines-2 do
- 253  7909 [203]     linepnt[i]:=linepnt[i+1];
- 254  7930 [203]   release(savpnt); nlines:=nlines-1;
- 255  7968 [203]   chkline; chktop(false);
- 256  7985 [203]   line:=line-1; savecx:=1;
- 257  7998 [203] end;
- 258  8002 [203] 
- 259  8003 [201] proc join;
- 260  8003 [202] var p,p1,p2,pm:integer;
- 261  8006 [206]     s1,s2:cpnt;
- 262  8006 [208] begin
- 263  8006 [208]   p1:=lastpos(line-1); p2:=lastpos(line);
- 264  8039 [208]   s1:=linepnt[line-1]; s2:=linepnt[line];
- 265  8062 [208]   for p:=p1+1 to xmax-1 do s1[p]:=s2[p-p1-1];
- 266  8115 [208]   if p1+p2<xmax then delline
- 267  8147 [208]   else begin
- 268  8157 [208]     pm:=xmax-p1;
- 269  8159 [208]     for p:=0 to xmax-pm do s2[+p]:=s2[p+pm-1];
- 270  8210 [208]     for p:=xmax-pm+1 to xmax-1 do s2[p]:=' ';
- 271  8264 [208]     line:=line-1;
- 272  8288 [208]   end;
- 273  8293 [208]   savecx:=p1+2; chkline; chktop(false); showall;
- 274  8320 [208] end;
- 275  8320 [208] 
- 276  8321 [202] func edlin(pnt: cpnt; var newlineno0: integer): char;
- 277  8321 [206] var   ch1,lstch1,lstch2: char;
- 278  8324 [209]       stop0,bdummy: boolean;
- 279  8324 [211]       lstart: integer;
- 280  8324 [212]       mode,mx,my: integer;
- 281  8324 [215] begin
- 282  8324 [215]   newlineno0:=0;
- 283  8328 [215]   goto(savecx,disprow);
- 284  8348 [215]   if savecx=1 then write(cright,cleft)
- 285  8363 [215]   else write(cleft,cright); {to update cursor}
- 286  8373 [215]   stop0:=false; lstart:=disprow*xmax;
- 287  8387 [215]   repeat
- 288  8392 [215]     repeat
- 289  8392 [215]       bdummy:=_getinput(mode,mx,my,ch1);
- 290  8430 [215]       if _isesc then ch1:=realESC;
- 291  8445 [215]       if (mode=1) and (my>=1) and (my<=15) then begin
- 292  8472 [215]         if (topline+my-1>=1) and
- 293  8490 [215]            (topline+my-1<nlines) then begin
- 294  8508 [215]           if mx<0 then mx:=0;
- 295  8523 [215]           if mx>=xmax then mx:=xmax-1;
- 296  8541 [215]           newlineno0:=topline+my-1;
- 297  8557 [215]           savecx:=mx+1;
- 298  8568 [215]           stop0:=true;
- 299  8575 [215]         end;
- 300  8579 [215]       end;
- 301  8579 [215]     until (ch1<>chr(0)) or stop0;
- 302  8587 [215] 
- 303  8595 [215]     lstch1:=' '; lstch2:=' ';
- 304  8603 [215]     if not stop0 then
- 305  8607 [215]       case ch1 of
- 306  8615 [215]         delchr,rubout: if (curpos=0) and (line>1)
- 307  8645 [215]                then begin
- 308  8647 [215]                  updline(pnt,lstart);join;stop0:=true;
- 309  8670 [215]                end else write(cleft,delchr);
- 310  8683 [215]         cleft: if curpos>0 then write(cleft)
- 311  8704 [215]                else if line>1 then begin
- 312  8715 [215]                  updline(pnt,lstart);
- 313  8732 [215]                  line:=line-1; curpos:=lastpos(line)+1
- 314  8755 [215] ;
- 315  8757 [215]                  stop0:=true;
- 316  8764 [215]                end;
- 317  8768 [215]         cright:if curpos<xmax-1 then begin
- 318  8787 [215]                  write(cright);
- 319  8793 [215]                end else if line<nlines-1 then begin
- 320  8808 [215]                  updline(pnt,lstart);
- 321  8825 [215]                  line:=line+1; curpos:=0;
- 322  8838 [215]                  stop0:=true;
- 323  8844 [215]                end;
- 324  8848 [215]         cup,cdown,realESC,CR,rup,rdown,
- 325  8890 [215]         pgup,pgdown,HOM,pgend: stop0:=true
- 326  8921 [215]         else begin
- 327  8930 [215]                if printable(ch1) then begin
- 328  8942 [215]                  lstch1:=video[lstart+xmax-1];
- 329  8958 [215]                  lstch1:=chr(ord(lstch1) and $7f);
- 330  8971 [215]                  lstch2:=video[lstart+xmax-2];
- 331  8989 [215]                  lstch2:=chr(ord(lstch2) and $7f);
- 332  9002 [215]                  if curpos>=xmax-1 then begin
- 333  9016 [215]                    if line>=nlines-1 then newline;
- 334  9038 [215]                    video[lstart+xmax-1]:=ch1;
- 335  9048 [215]                    curpos:=0;
- 336  9061 [215]                    lstch1:=cdown;
- 337  9067 [215]                  end else begin
- 338  9074 [215]                    write(inschr); write(ch1);
- 339  9082 [215]                  end;
- 340  9082 [215]                  if (lstch1<>' ') or (lstch2<>' ')
- 341  9095 [215]                    then stop0:=true;
- 342  9102 [215]                end;
- 343  9106 [215]              end
- 344  9106 [215]       end {case};
- 345  9108 [215]   until stop0;
- 346  9108 [215] 
- 347  9115 [215]   updline(pnt,lstart);
- 348  9129 [215]   if (lstch1<>' ') or (lstch2<>' ') then edlin:=lstch1
- 349  9147 [215]   else edlin:=ch1;
- 350  9158 [215]   if (newlineno=0) and
- 351  9173 [215]      (ch1<>delchr) and (ch1<>rubout) then
- 352  9188 [215]     savecx:=curpos+1;
- 353  9197 [215] end;
- 354  9202 [215] 
- 355  9203 [204] proc setsubtype(subtype:char);
- 356  9203 [206] { only set subtype if not already there }
- 357  9203 [206] var i:integer;
- 358  9206 [207] begin
- 359  9206 [207]   i:=0;
- 360  9210 [207]   repeat
- 361  9214 [207]     i:=i+1;
- 362  9220 [207]   until (name[i]=':') or
- 363  9236 [207]     (name[i]=' ') or (i>=14);
- 364  9255 [207]   if name[i]<>':' then begin
- 365  9270 [207]     name[i]:=':';
- 366  9279 [207]     name[i+1]:=subtype;
- 367  9290 [207]   end;
- 368  9298 [207] end;
- 369  9298 [207] 
- 370  9299 [205] proc readinput;
- 371  9299 [206] var maxl1,n:integer;
- 372  9302 [208] begin
- 373  9302 [208]   cyclus:=0; drive:=1;
- 374  9312 [208]   goto(1,1); write(clrscr); goto(1,0);
- 375  9339 [208]   _agetstring(name,default,cyclus,drive);
- 376  9379 [208]   setsubtype('P');
- 377  9387 [208]   _asetfile(name,cyclus,drive,' ');
- 378  9409 [208]   openr(fno);
- 379  9415 [208]   nlines := 1; line:=1; topline:=1;
- 380  9429 [208]   stemp[0]:=ENDMARK;
- 381  9437 [208]   write(@stemp,trim16(name),'.',hexb(filcyc));
- 382  9477 [208]   while _strlen(stemp)<17 do _stradd(' ',stemp);
- 383  9509 [208]   putontop(stemp,17,true);
- 384  9526 [208]   putontop('Reading',36,true);
- 385  9546 [208]   maxl1:=maxlines-9;
- 386  9551 [208]   showtop;
- 387  9560 [208]   isEOF:=false;
- 388  9562 [208]   repeat
- 389  9566 [208]     linepnt[nlines] := rnew;
- 390  9576 [208]     n:=_strread(fno,linepnt[nlines],isEOF);
- 391  9608 [208]     nlines := nlines+1;
- 392  9618 [208]     if (nlines and $1f)=0 then showtop;
- 393  9640 [208]     until isEOF or (nlines >= maxl1);
- 394  9653 [208]   showtop;
- 395  9661 [208]   if nlines >= maxlines-9 then
- 396  9670 [208]       showerror('Too many lines');
- 397  9698 [208]   close(fno);
- 398  9704 [208]   clrmessage;
- 399  9708 [208]   showall;
- 400  9712 [208] end;
- 401  9712 [208] 
- 402  9713 [206] proc writeoutput;
- 403  9713 [207] var pos,endpos,nlm1:integer;s,saveline:cpnt;
- 404  9716 [212] begin
- 405  9716 [212]   cyclus:=0; drive:=1;
- 406  9726 [212]   goto(1,1); write(clrscr); goto(1,0);
- 407  9753 [212]   _asetfile(name,cyclus,drive,' ');
- 408  9775 [212]   openw(fno);
- 409  9781 [212]   putontop('Writing',36,true);
- 410  9801 [212]   nlm1:=nlines-1;
- 411  9807 [212]   for line:=1 to nlm1 do begin
- 412  9831 [212]     if (line and $1f)=0 then showtop;
- 413  9848 [212]     endpos:=lastpos(line);
- 414  9860 [212]     s:=linepnt[line];
- 415  9868 [212]     for pos:=0 to endpos do
- 416  9882 [212]       write(@fno,chr(ord(s[pos]) and $7f));
- 417  9916 [212]     if (line<nlm1) then write(@fno,CR);
- 418  9951 [212]   end;
- 419  9951 [212]   showtop;
- 420  9969 [212]   close(fno); line:=nlines-1;
- 421  9981 [212]   showall;
- 422  9990 [212] end;
- 423  9990 [212] 
- 424  9991 [207] proc clrmarks;
- 425  9991 [208] var x,savel,xm1:integer; s:cpnt;
- 426  9994 [212] begin
- 427  9994 [212]   putontop('Clearing marks',36,true);
- 428 10023 [212]   savel:=line;
- 429 10023 [212]   for line:=1 to nlines-1 do begin
- 430 10053 [212]     s:=linepnt[line];
- 431 10057 [212]     if s[marked]<>chr(0) then begin
- 432 10077 [212]       xm1:=xmax-1;
- 433 10084 [212]       for x:=0 to xm1 do
- 434 10095 [212]         s[x]:=chr(ord(s[x]) and $7f);
- 435 10125 [212]       s[marked]:=chr(0);
- 436 10148 [212]       end;
- 437 10153 [212]     end;
- 438 10153 [212]   line:=savel; mark:=0;
- 439 10177 [212] end;
- 440 10181 [212] 
- 441 10182 [208] proc find(again:boolean);
- 442 10182 [210] var pos,x,i:integer;
- 443 10185 [213]     ch:char;
- 444 10185 [214]     found:boolean;
- 445 10185 [215]     s2:cpnt;
- 446 10185 [216] 
- 447 10185 [216]   proc checkrest;
- 448 10185 [217]   var failed:boolean;
- 449 10188 [218]       x1:integer;
- 450 10188 [219]       s1:cpnt;
- 451 10188 [220]   begin
- 452 10188 [220]     failed:=false; pos:=2; x1:=x+1;
- 453 10208 [220]     while (fs[pos]<>ENDMARK) and (x1<xmax) do begin
- 454 10237 [220]       s1:=linepnt[line];
- 455 10241 [220]       if s1[x1] <> fs[pos] then failed:=true;
- 456 10275 [220]       pos:=pos+1; x1:=x1+1;
- 457 10296 [220]       end;
- 458 10301 [220]      if (failed=false) and (fs[pos]=ENDMARK)
- 459 10323 [220]       then found:=true;
- 460 10330 [220]   end;
- 461 10334 [220] 
- 462 10335 [217] begin
- 463 10335 [217]   clrmessage;
- 464 10341 [217]   if not again then _strcpy(stemp,fs);
- 465 10363 [217]   if fs[0]=ENDMARK then begin
- 466 10374 [217]     {empty string -> delete all marks}
- 467 10377 [217]     clrmarks;
- 468 10381 [217]     end
- 469 10381 [217]   else begin
- 470 10384 [217]     putontop('Searching',36,true);
- 471 10406 [217]     found:=false;
- 472 10408 [217]     repeat
- 473 10412 [217]       x:=0;
- 474 10414 [217]       repeat
- 475 10418 [217]         pos:=1;
- 476 10420 [217]         s2:=linepnt[line];
- 477 10428 [217]         if s2[x]=fs[pos] then checkrest;
- 478 10464 [217]         x:=x+1;
- 479 10470 [217]         until found or (x>=xmax);
- 480 10486 [217]       if (line and $0f)=0 then showtop;
- 481 10507 [217]       line:=line+1;
- 482 10513 [217]       until found or (line>=nlines);
- 483 10531 [217]     if found then begin
- 484 10539 [217]       line:=line-1; x:=x-1; i:=1;
- 485 10566 [217]       s2:=linepnt[line];
- 486 10574 [217]       savecx:=x+i;
- 487 10586 [217]       s2[marked]:=chr(1);
- 488 10599 [217]       while fs[i]<>ENDMARK do begin
- 489 10620 [217]         s2[x+i-1]:=chr(ord(s2[x+i-1]) or $80);
- 490 10653 [217]          i:=i+1;
- 491 10664 [217]         end
- 492 10669 [217]       end
- 493 10669 [217]     else begin
- 494 10675 [217]       line:=nlines-1;
- 495 10681 [217]     end;
- 496 10686 [217]     showtop;
- 497 10690 [217]   end
- 498 10690 [217] end;
- 499 10690 [217] 
- 500 10691 [209] proc insertline;
- 501 10691 [210] var i:integer;
- 502 10694 [211]     s1,s2:cpnt;
- 503 10694 [213] begin
- 504 10694 [213]   if nlines<maxlines-1 then begin
- 505 10707 [213]     if line<mark then mark:=mark+1;
- 506 10728 [213]     if line<nlines-1 then begin
- 507 10745 [213]       for i:=nlines-1 downto line+1 do
- 508 10765 [213]         linepnt[i+1]:=linepnt[i];
- 509 10786 [213]       end;
- 510 10808 [213]     linepnt[line+1]:=rnew;
- 511 10821 [213]     s1:=linepnt[line+1]; s2:=linepnt[line];
- 512 10844 [213]     for i:=0 to xmax-1 do s1[i]:=' ';
- 513 10878 [213]     for i:=curpos to xmax-1 do begin
- 514 10917 [213]       s1[i-curpos]:=s2[i]; s2[i]:=' ';
- 515 10945 [213]       end;
- 516 10949 [213]     line:=line+1; nlines:=nlines+1;
- 517 10980 [213]     savecx:=1; chkline; chktop(false); showall;
- 518 11007 [213]   end;
- 519 11007 [213] end;
- 520 11007 [213] 
- 521 11008 [210] proc paste;
- 522 11008 [211] var l,i,saveline:integer; s1,s2:cpnt;
- 523 11011 [216] begin
- 524 11011 [216]   saveline:=line;
- 525 11013 [216]   if nlines+nmarks<maxlines then begin
- 526 11034 [216]     if (line>=mark+nmarks) or
- 527 11051 [216]           (line<mark) then begin
- 528 11061 [216]       putontop('Pasting',36,true);
- 529 11084 [216]       for l:=0 to nmarks-1 do begin
- 530 11106 [216]         for i:=nlines-1 downto line do
- 531 11117 [216]           linepnt[i+1]:=linepnt[i];
- 532 11141 [216]         nlines:=nlines+1;
- 533 11169 [216]         if mark>line then mark:=mark+1;
- 534 11192 [216]         linepnt[line]:=rnew;
- 535 11207 [216]         s1:=linepnt[line];
- 536 11215 [216]         s2:=linepnt[mark+l];
- 537 11232 [216]         for i:=0 to xmax do s1[i]:=s2[i];
- 538 11269 [216]         s1[marked]:=chr($80);
- 539 11293 [216]         line:=line+1;
- 540 11304 [216]       end;
- 541 11309 [216]       showall;
- 542 11327 [216]     end else showerror('Cannot paste here');
- 543 11356 [216]   end else showerror('Error: Out of memory');
- 544 11388 [216]   line:=saveline; chktop(false);
- 545 11404 [216] end;
- 546 11404 [216] 
- 547 11405 [211] proc move;
- 548 11405 [212] var l,i,saveline:integer; s1,s2,savpnt:cpnt;
- 549 11408 [218] begin
- 550 11408 [218]   saveline:=line;
- 551 11410 [218]   if (line>=mark+nmarks) or
- 552 11432 [218]         (line<mark) then begin
- 553 11442 [218]     putontop('Moving',36,true);
- 554 11464 [218]     for l:=0 to nmarks-1 do begin
- 555 11486 [218]       savpnt:=linepnt[mark];
- 556 11490 [218]       if mark>line then begin
- 557 11507 [218]         for i:=mark-1 downto line do
- 558 11521 [218]           linepnt[i+1]:=linepnt[i];
- 559 11545 [218]         linepnt[line]:=savpnt;
- 560 11571 [218]         line:=line+1; mark:=mark+1;
- 561 11596 [218]       end else begin
- 562 11604 [218]         for i:=mark+1 to line-1 do
- 563 11621 [218]           linepnt[i-1]:=linepnt[i];
- 564 11642 [218]         linepnt[line-1]:=savpnt;
- 565 11671 [218]         saveline:=saveline-1;
- 566 11685 [218]       end;
- 567 11690 [218]     end;
- 568 11690 [218]     showall;
- 569 11708 [218]   end else showerror('Cannot move here');
- 570 11736 [218]   line:=saveline; mark:=saveline;
- 571 11744 [218]   chktop(false);
- 572 11760 [218] end;
- 573 11760 [218] 
- 574 11761 [212] func doesc: boolean;
- 575 11761 [214] var ch:char;
- 576 11764 [215]     i,j,n:integer;
- 577 11764 [218]     s,savl:cpnt;
- 578 11764 [220] begin
- 579 11764 [220]   clrmessage;
- 580 11770 [220]   doesc:=false; savecx:=1;
- 581 11778 [220]   getinput(ch,n,stemp);
- 582 11808 [220]   if (ch='f') and (stemp[0]<>' ') and
- 583 11826 [220]     (_strlen(stemp)<>0) then
- 584 11842 [220]     showerror('Expected f xxx')
- 585 11863 [220]   else if (ch<>'l') and (ch<>'d') and
- 586 11886 [220]     (ch<>'c') and (n>0) then
- 587 11902 [220]     showerror('n>1 not allowed')
- 588 11924 [220]   else begin
- 589 11933 [220]     case ch of
- 590 11933 [220]       't': begin {top}
- 591 11944 [220]              line:=1; chktop(true);
- 592 11958 [220]            end;
- 593 11958 [220]       'b': begin {bottom}
- 594 11968 [220]              line:=nlines-1; chktop(true);
- 595 11987 [220]            end;
- 596 11987 [220]       'l': begin {goto line}
- 597 11997 [220]              line:=n; chkline; chktop(true);
- 598 12017 [220]            end;
- 599 12017 [220]       'f','a': begin {find string (again)}
- 600 12034 [220]              find(ch='a'); chkline; chktop(false);
- 601 12059 [220]              showall;
- 602 12063 [220]            end;
- 603 12063 [220]       'z': begin {clear marks}
- 604 12073 [220]              clrmarks; showall;
- 605 12081 [220]            end;
- 606 12081 [220]       'c': begin {mark lines for copy}
- 607 12091 [220]              clrmarks;
- 608 12095 [220]              if n<1 then n:=1;
- 609 12107 [220]              if n>nlines-line then n:=nlines-line;
- 610 12132 [220]              mark:=line;
- 611 12141 [220]              nmarks:=n;
- 612 12149 [220]              for i:=0 to n-1 do begin
- 613 12179 [220]                s:=linepnt[line+i];
- 614 12188 [220]                for j:=0 to xmax-1 do
- 615 12206 [220]                  s[j]:= chr(ord(s[j]) or $80);
- 616 12233 [220]                s[marked]:=chr(1);
- 617 12256 [220]              end;
- 618 12261 [220]              showall;
- 619 12279 [220]            end;
- 620 12279 [220]       'p': begin {paste copied lines}
- 621 12289 [220]              if mark=0 then
- 622 12295 [220]                showerror('Error: Nothing copied')
- 623 12323 [220]              else paste;
- 624 12336 [220]            end;
- 625 12336 [220]       'm': begin {move copied lines}
- 626 12346 [220]              if mark=0 then
- 627 12352 [220]                showerror('Error: Nothing copied')
- 628 12380 [220]              else move;
- 629 12393 [220]            end;
- 630 12393 [220]       'd': begin {delete n lines}
- 631 12403 [220]              if n<1 then n:=1;
- 632 12415 [220]              if line+n=maxlines-3 then
- 633 12433 [220]                n:=maxlines-3-line;
- 634 12444 [220]              for i:=1 to n do begin
- 635 12472 [220]                delline; line:=line+1;
- 636 12482 [220]              end;
- 637 12487 [220]              chkline; chktop(false); showall;
- 638 12517 [220]            end;
- 639 12517 [220]       'w': writeoutput; {write output}
- 640 12534 [220]       'q': begin {write output and quit}
- 641 12541 [220]              writeoutput; doesc:=true;
- 642 12547 [220]            end;
- 643 12551 [220]       'k': doesc:=true; {kill program}
- 644 12570 [220]       '?','h': showerror('tb/l/fg/cpm/d/wqk/?h');
- 645 12613 [220]       ENDMARK: begin end
- 646 12623 [220]       else showerror('tb/l/faz/cpm/d/wqk/?')
- 647 12649 [220]     end {case};
- 648 12657 [220]   end;
- 649 12657 [220]   clrmessage;
- 650 12661 [220] end;
- 651 12661 [220] 
- 652 12662 [214] proc insert(ch:char;l:integer);
- 653 12662 [217] { insert char at start of line (recursive) }
- 654 12662 [217] var i,y:integer;
- 655 12665 [219]     pnt:cpnt;
- 656 12665 [220]     lstch1,lstch2:char;
- 657 12665 [222] begin
- 658 12665 [222]   if l>=nlines then newline;
- 659 12683 [222]   pnt:=linepnt[l];
- 660 12687 [222]   lstch1:=chr(ord(pnt[xmax-1]) and $7f);
- 661 12709 [222]   lstch2:=chr(ord(pnt[xmax-2]) and $7f);
- 662 12728 [222]   if (lstch1<>' ') or (lstch2<>' ')
- 663 12746 [222]     then insert(lstch1,l+1);
- 664 12768 [222]   for i:=xmax-2 downto 0 do pnt[i+1]:=pnt[i];
- 665 12803 [222]   pnt[0]:=ch; y:=l-topline+1;
- 666 12844 [222]   if (y>0) and (y<scrlins) then showline(pnt,y);
- 667 12881 [222] end;
- 668 12881 [222] 
- 669 12882 [215] begin {main}
- 670 12882 [215]   write(PRTOFF);
- 671 12888 [215]   for ig:=0 to maxlines-1 do linepnt[ig]:=nil;
- 672 12915 [215]   stemp:=_new;
- 673 12939 [215]   stemp2:=_new;
- 674 12949 [215]   fs:=_new;
- 675 12959 [215]   setnumlin($0f,$37);
- 676 12973 [215]   write(HOM,clrscr);
- 677 12979 [215]   putontop('Line xxx of xxx',0,true);
- 678 13007 [215]   relpnt:=maxlines-1;
- 679 13012 [215]   mark:=0; savecx:=1;
- 680 13025 [215]   clrmessage;
- 681 13033 [215]   readinput;
- 682 13037 [215]   fs[0]:=ENDMARK;
- 683 13041 [215]   putontop(title,36,true);
- 684 13059 [215]   topline:= 1;
- 685 13061 [215]   line:=1;
- 686 13067 [215]   showall;
- 687 13075 [215]   stop:=false;
- 688 13077 [215] 
- 689 13081 [215]   repeat
- 690 13081 [215]     showtop;
- 691 13085 [215]     chi:=edlin(linepnt[line],newlineno);
- 692 13109 [215]     if newlineno<>0 then begin
- 693 13120 [215]       line:=newlineno;
- 694 13123 [215]       chktop(true);
- 695 13139 [215]     end
- 696 13139 [215]     else if printable(chi) then insert(chi,line+1)
- 697 13167 [215]     else case chi of
- 698 13177 [215]       cup,cdown,rup,rdown: begin
- 699 13209 [215]              if (chi=cup) or (chi=rup)
- 700 13222 [215]                then line:=line-1
- 701 13231 [215]              else
- 702 13233 [215]                line:=line+1;
- 703 13247 [215]              chkline;
- 704 13256 [215]              if curpos>lastpos(line)+2 then
- 705 13273 [215]                savecx:=lastpos(line)+2;
- 706 13292 [215]              chktop(true);
- 707 13305 [215]            end;
- 708 13305 [215]       pgup: begin
- 709 13315 [215]              line:=line-15; chkline; chktop(true);
- 710 13338 [215]            end;
- 711 13338 [215]       pgdown: begin
- 712 13348 [215]              line:=line+15; chkline; chktop(true);
- 713 13371 [215]            end;
- 714 13371 [215]       HOM: begin
- 715 13381 [215]              line:=1; savecx:=1; chktop(true);
- 716 13401 [215]            end;
- 717 13401 [215]       pgend: begin
- 718 13411 [215]              line:=nlines-1; savecx:=1; chktop(true);
- 719 13436 [215]            end;
- 720 13436 [215]       CR:  insertline;
- 721 13450 [215]       realESC: if doesc then stop:=true
- 722 13469 [215]     end {case};
- 723 13477 [215]     until stop;
- 724 13477 [215]   setnumlin($54,$2f);
- 725 13494 [215]   writeln(HOM, clrscr);
- 726 13506 [215]   dummy:=_freedrv(FILDRV,true);
- 727 13519 [215] end.
- 728 13523 [215] 
-Code length:           13522
-Compiler stack size:   187/320
+  10  5772 [121]      mouselib;
+  11  5959 [124] 
+  12  5959 [124] const title='R65 PEDIT 3.0'; {max 20 chars}
+  13  5976 [125] 
+  14  5976 [125]     maxlines= 310;      xmax   = 56;
+  15  5976 [127]     scrlins = 16;       mlenght= 19;
+  16  5976 [129]     inpx    = 37;       marked = 58;
+  17  5976 [131]     eol     = chr($00); ESC    = chr($00);
+  18  5976 [133]     rdown   = chr($02); rup    = chr($08);
+  19  5976 [135]     pgdown  = chr($14); pgup   = chr($12);
+  20  5976 [137]     cdown   = chr($18); cup    = chr($1a);
+  21  5976 [139]     pgend   = chr($10); clrscr = chr($11);
+  22  5976 [141]     clrlin  = chr($17); cleft  = chr($03);
+  23  5976 [143]     inschr  = chr($15); delchr = chr($19);
+  24  5976 [145]     rubout  = chr($7f); cright = chr($16);
+  25  5976 [147]     realESC = chr(27);
+  26  5976 [148] 
+  27  5976 [148] mem curlin  = $ed: integer&;
+  28  5976 [149]     curpos  = $ee: integer&;
+  29  5976 [150]     filcyc  = $311: integer&;
+  30  5976 [151]     video   = $400: array[900] of char&;
+  31  5976 [152]     topi    = $400: array[xmax] of integer&;
+  32  5976 [153]     topc    = $400: array[xmax] of char&;
+  33  5976 [154] 
+  34  5976 [154] 
+  35  5976 [154] var line,nlines,topline,ig,dummy: integer;
+  36  5976 [159]     name: array[15] of char;
+  37  5976 [160]     fno: file;
+  38  5976 [161]     chi : char;
+  39  5976 [162]     cyclus,drive,mark,nmarks,savecx: integer;
+  40  5976 [167]     default, isEOF, stop: boolean;
+  41  5976 [170]     fs: cpnt;
+  42  5976 [171]     linepnt: array[maxlines] of cpnt;
+  43  5976 [172]     relpnt:  integer;
+  44  5976 [173]     stemp,stemp2: cpnt;
+  45  5976 [175]     newlineno: integer;
+  46  5976 [176] 
+  47  5976 [176] func printable(ch:char):boolean;
+  48  5976 [179] begin
+  49  5976 [179]   printable:=((ord(ch)>=$20) and (ord(ch)<=$7e))
+  50  5995 [179]     and (ch<>rubout);
+  51  6003 [179] end;
+  52  6008 [179] 
+  53  6009 [178] proc putontop(s:cpnt;pos:integer;inv:boolean);
+  54  6009 [182] var i:integer;
+  55  6012 [183] begin
+  56  6012 [183]   i:=0; { faster version: if not in loop }
+  57  6020 [183]   if inv then while s[i]<>ENDMARK do begin
+  58  6043 [183]     topi[i+pos]:=ord(s[i]) or 128; i:=i+1;
+  59  6078 [183]   end else while s[i]<>ENDMARK do begin
+  60  6105 [183]     topc[i+pos]:=s[i]; i:=i+1;
+  61  6137 [183]   end;
+  62  6142 [183] end;
+  63  6145 [183] 
+  64  6146 [179] proc release(p:cpnt);
+  65  6146 [181] begin
+  66  6146 [181]   linepnt[relpnt]:=p; relpnt:=relpnt-1;
+  67  6169 [181] end;
+  68  6174 [181] 
+  69  6175 [180] proc setnumlin(l,c:integer);
+  70  6175 [183] mem numlin=$1789: integer&;
+  71  6178 [184]     numchr=$178a: integer&;
+  72  6178 [185] begin
+  73  6178 [185]   numlin:=l; numchr:=c;
+  74  6189 [185] end;
+  75  6198 [185] 
+  76  6199 [181] func disprow:integer;
+  77  6199 [183] begin
+  78  6199 [183]   disprow:=line-topline+1;
+  79  6215 [183] end;
+  80  6220 [183] 
+  81  6221 [183] proc goto(xpos, ypos: integer);
+  82  6221 [186] begin
+  83  6221 [186]   curlin:=ypos; { top on line 2 }
+  84  6234 [186]   if curlin>15 then curlin:=15;
+  85  6245 [186]   curpos:=xpos-1;
+  86  6255 [186] end;
+  87  6260 [186] 
+  88  6261 [184] proc clrmessage;
+  89  6261 [185] var i:integer;
+  90  6264 [186] begin
+  91  6264 [186]   for i:=inpx-1 to xmax-1 do topi[i]:=128;
+  92  6295 [186] end;
+  93  6316 [186] 
+  94  6317 [185] proc showerror(s:cpnt);
+  95  6317 [187] var i: integer;
+  96  6320 [188]     ch: char;
+  97  6320 [189] begin
+  98  6320 [189]   clrmessage;
+  99  6326 [189]   putontop(s,36,true);
+ 100  6340 [189]   read(@KEY,ch);
+ 101  6348 [189]   clrmessage;
+ 102  6353 [189] end;
+ 103  6353 [189] 
+ 104  6354 [186] func rnew:cpnt;
+ 105  6354 [188] var i:integer;
+ 106  6357 [189]     s:cpnt;
+ 107  6357 [190] begin
+ 108  6357 [190]   if relpnt<maxlines-1 then begin
+ 109  6370 [190]     relpnt:=relpnt+1; s:=linepnt[relpnt];
+ 110  6388 [190]   end else if nlines<maxlines-1 then s:=_new
+ 111  6413 [190]   else s:=nil;
+ 112  6428 [190]   rnew:=s;
+ 113  6432 [190]   if s<>nil then begin
+ 114  6447 [190]     for i:=0 to xmax-1 do s[i]:=' ';
+ 115  6476 [190]     s[xmax]:=ENDMARK;
+ 116  6498 [190]     s[marked]:=chr(0);
+ 117  6506 [190]   end;
+ 118  6511 [190]   if nlines>maxlines-5 then
+ 119  6520 [190]     showerror('Warning: Low memory');
+ 120  6553 [190] end;
+ 121  6553 [190] 
+ 122  6554 [188] proc newline;
+ 123  6554 [189] begin
+ 124  6554 [189]   linepnt[nlines]:=rnew;
+ 125  6569 [189]   nlines:=nlines+1;
+ 126  6579 [189] end;
+ 127  6584 [189] 
+ 128  6585 [189] 
+ 129  6585 [189] func isnumber(ci:integer):boolean;
+ 130  6585 [192] begin
+ 131  6585 [192]   isnumber:=(ci>=ord('0')) and (ci<=ord('9'))
+ 132  6603 [192] end;
+ 133  6609 [192] 
+ 134  6610 [191] proc getinput(var c:char;var n:integer; s:cpnt);
+ 135  6610 [195] { get input line on top and analyze it }
+ 136  6610 [195] var i,j,stop0:integer; ch: char;
+ 137  6613 [199] begin
+ 138  6613 [199]   goto(inpx,0); write(chr(ord(':') or 128));
+ 139  6632 [199]   {read input}
+ 140  6632 [199]   read(@KEY,ch); i:=0;
+ 141  6643 [199]   while (ch<>chr(13)) and (ch<>ESC) do begin
+ 142  6666 [199]     if (ch=rubout) then begin
+ 143  6673 [199]       if i>0 then i:=i-1; goto(i+inpx+1,0);
+ 144  6715 [199]       write(chr(ord(' ') or 128),cleft);
+ 145  6725 [199]     end else if (ch>=' ') and (ch<=chr($7d)) and
+ 146  6743 [199]       (inpx+i<xmax-1) then begin
+ 147  6758 [199]       goto(i+inpx+1,0);
+ 148  6779 [199]       write(chr(ord(ch) or 128)); i:=i+1;
+ 149  6794 [199]     end;
+ 150  6799 [199]     read(@KEY,ch);
+ 151  6807 [199]   end;
+ 152  6808 [199]   stop0:=i+inpx; n:=0; s[0]:=ENDMARK; c:=ENDMARK;
+ 153  6838 [199]   {set c}
+ 154  6842 [199]   if stop0<=inpx then exit;
+ 155  6853 [199]   c:=chr(topi[inpx] and 127);
+ 156  6863 [199]   {set n}
+ 157  6868 [199]   if stop0<inpx+1 then exit;
+ 158  6882 [199]   i:=inpx+1;
+ 159  6886 [199]   while isnumber(topi[i] and 127) and
+ 160  6911 [199]       (i<stop0) do begin
+ 161  6924 [199]     n:=10*n+(topi[i] and 127)-ord('0');
+ 162  6946 [199]     i:=i+1;
+ 163  6957 [199]   end;
+ 164  6962 [199]   j:=0;
+ 165  6967 [199]   while i<=stop0 do begin
+ 166  6983 [199]     s[j]:=chr(topi[i] and 127); i:=i+1; j:=j+1;
+ 167  7021 [199]   end;
+ 168  7026 [199]   s[j]:=ENDMARK;
+ 169  7035 [199] end;
+ 170  7039 [199] 
+ 171  7040 [192] proc showline(pnt:cpnt; y: integer);
+ 172  7040 [195] var lstart,pos: integer;
+ 173  7043 [197] begin
+ 174  7043 [197]   lstart:=y*xmax;
+ 175  7051 [197]   if (pnt=nil) then
+ 176  7063 [197]    for pos:=0 to xmax-1 do
+ 177  7076 [197]     video[lstart+pos]:=' '
+ 178  7095 [197]   else begin
+ 179  7121 [197]     pos:=0;
+ 180  7123 [197]     while (pos<xmax) and (pnt[pos]<>ENDMARK) do begin
+ 181  7151 [197]       video[lstart+pos]:=pnt[pos]; pos:=pos+1
+ 182  7181 [197]     end;
+ 183  7188 [197]     while pos<xmax do begin
+ 184  7201 [197]       video[lstart+pos]:=' '; pos:=pos+1
+ 185  7223 [197]     end
+ 186  7225 [197]   end;
+ 187  7233 [197] end;
+ 188  7233 [197] 
+ 189  7234 [193] proc showtop;
+ 190  7234 [194] begin
+ 191  7234 [194]   _intstr(line,stemp,3); putontop(stemp,5,true);
+ 192  7269 [194]   _intstr(nlines-1,stemp,3); putontop(stemp,12,true);
+ 193  7302 [194] end;
+ 194  7302 [194] 
+ 195  7303 [194] proc showall;
+ 196  7303 [195] var lstart,y,i,l: integer;
+ 197  7306 [199] begin
+ 198  7306 [199]   showtop;
+ 199  7312 [199]   for y:=1 to scrlins-1 do begin
+ 200  7332 [199]     l:=topline-1+y; lstart:=y*xmax;
+ 201  7354 [199]     if l<nlines then
+ 202  7363 [199]       showline(linepnt[l],y)
+ 203  7379 [199]     else
+ 204  7389 [199]       for i:=0 to xmax-1 do
+ 205  7402 [199]         video[lstart+i]:=' ';
+ 206  7423 [199]   end;
+ 207  7444 [199] end;
+ 208  7458 [199] 
+ 209  7459 [195] proc updline(pnt: cpnt; lstart:integer);
+ 210  7459 [198] var pos: integer;
+ 211  7462 [199] begin
+ 212  7462 [199]   for pos:=0 to xmax-1 do
+ 213  7474 [199]     pnt[pos]:=video[lstart+pos];
+ 214  7500 [199] end;
+ 215  7520 [199] 
+ 216  7521 [196] func lastpos(l:integer):integer;
+ 217  7521 [199] { returns -1 if line empty }
+ 218  7521 [199] var endpos:integer;
+ 219  7524 [200]     s:cpnt;
+ 220  7524 [201] begin
+ 221  7524 [201]   endpos:=xmax-1;
+ 222  7530 [201]   s:=linepnt[l];
+ 223  7539 [201]   while (chr(ord(s[endpos]) and $7f)=' ')
+ 224  7563 [201]     and (endpos>0) do endpos:=endpos-1;
+ 225  7581 [201]   if (endpos=0) and (chr(ord(s[endpos]) and $7f)=' ')
+ 226  7612 [201]   then endpos:=-1;
+ 227  7619 [201]   lastpos:=endpos;
+ 228  7624 [201] end;
+ 229  7632 [201] 
+ 230  7633 [198] proc chkline;
+ 231  7633 [199] begin
+ 232  7633 [199]   if line<1 then line:=1
+ 233  7648 [199]   else if line>nlines-1 then line:=nlines-1;
+ 234  7678 [199] end;
+ 235  7683 [199] 
+ 236  7684 [199] proc chktop(show: boolean);
+ 237  7684 [201] var savetop,bottom:integer;
+ 238  7687 [203] begin
+ 239  7687 [203]   savetop:=topline; bottom:=topline+scrlins-1;
+ 240  7706 [203]   if line<topline then topline:=line;
+ 241  7723 [203]   { keep cursor above bottom line, if possible }
+ 242  7731 [203]   if line>=bottom-1 then
+ 243  7741 [203]     topline:=line-scrlins+3;
+ 244  7755 [203]   if show and (savetop<>topline) then showall;
+ 245  7781 [203] end;
+ 246  7781 [203] 
+ 247  7782 [200] proc delline;
+ 248  7782 [201] var i:integer; savpnt:cpnt;
+ 249  7785 [203] begin
+ 250  7785 [203]   chkline; savpnt:=linepnt[line];
+ 251  7795 [203]   if line<mark then mark:=mark-1;
+ 252  7821 [203]   for i:=line to nlines-2 do
+ 253  7840 [203]     linepnt[i]:=linepnt[i+1];
+ 254  7861 [203]   release(savpnt); nlines:=nlines-1;
+ 255  7899 [203]   chkline; chktop(false);
+ 256  7916 [203]   line:=line-1; savecx:=1;
+ 257  7929 [203] end;
+ 258  7933 [203] 
+ 259  7934 [201] proc join;
+ 260  7934 [202] var p,p1,p2,pm:integer;
+ 261  7937 [206]     s1,s2:cpnt;
+ 262  7937 [208] begin
+ 263  7937 [208]   p1:=lastpos(line-1); p2:=lastpos(line);
+ 264  7970 [208]   s1:=linepnt[line-1]; s2:=linepnt[line];
+ 265  7993 [208]   for p:=p1+1 to xmax-1 do s1[p]:=s2[p-p1-1];
+ 266  8046 [208]   if p1+p2<xmax then delline
+ 267  8078 [208]   else begin
+ 268  8088 [208]     pm:=xmax-p1;
+ 269  8090 [208]     for p:=0 to xmax-pm do s2[+p]:=s2[p+pm-1];
+ 270  8141 [208]     for p:=xmax-pm+1 to xmax-1 do s2[p]:=' ';
+ 271  8195 [208]     line:=line-1;
+ 272  8219 [208]   end;
+ 273  8224 [208]   savecx:=p1+2; chkline; chktop(false); showall;
+ 274  8251 [208] end;
+ 275  8251 [208] 
+ 276  8252 [202] func edlin(pnt: cpnt; var newlineno0: integer): char;
+ 277  8252 [206] var   ch1,lstch1,lstch2: char;
+ 278  8255 [209]       stop0,bdummy: boolean;
+ 279  8255 [211]       lstart: integer;
+ 280  8255 [212]       mode,mx,my: integer;
+ 281  8255 [215] begin
+ 282  8255 [215]   newlineno0:=0;
+ 283  8259 [215]   goto(savecx,disprow);
+ 284  8279 [215]   if savecx=1 then write(cright,cleft)
+ 285  8294 [215]   else write(cleft,cright); {to update cursor}
+ 286  8304 [215]   stop0:=false; lstart:=disprow*xmax;
+ 287  8318 [215]   repeat
+ 288  8323 [215]     repeat
+ 289  8323 [215]       bdummy:=_getinput(mode,mx,my,ch1);
+ 290  8361 [215]       if _isesc then ch1:=realESC;
+ 291  8376 [215]       if (mode=1) and (my>=1) and (my<=15) then begin
+ 292  8403 [215]         if (topline+my-1>=1) and
+ 293  8421 [215]            (topline+my-1<nlines) then begin
+ 294  8439 [215]           if mx<0 then mx:=0;
+ 295  8454 [215]           if mx>=xmax then mx:=xmax-1;
+ 296  8472 [215]           newlineno0:=topline+my-1;
+ 297  8488 [215]           savecx:=mx+1;
+ 298  8499 [215]           stop0:=true;
+ 299  8506 [215]         end;
+ 300  8510 [215]       end;
+ 301  8510 [215]     until (ch1<>chr(0)) or stop0;
+ 302  8518 [215] 
+ 303  8526 [215]     lstch1:=' '; lstch2:=' ';
+ 304  8534 [215]     if not stop0 then
+ 305  8538 [215]       case ch1 of
+ 306  8546 [215]         delchr,rubout: if (curpos=0) and (line>1)
+ 307  8576 [215]                then begin
+ 308  8578 [215]                  updline(pnt,lstart);join;stop0:=true;
+ 309  8601 [215]                end else write(cleft,delchr);
+ 310  8614 [215]         cleft: if curpos>0 then write(cleft)
+ 311  8635 [215]                else if line>1 then begin
+ 312  8646 [215]                  updline(pnt,lstart);
+ 313  8663 [215]                  line:=line-1; curpos:=lastpos(line)+1
+ 314  8686 [215] ;
+ 315  8688 [215]                  stop0:=true;
+ 316  8695 [215]                end;
+ 317  8699 [215]         cright:if curpos<xmax-1 then begin
+ 318  8718 [215]                  write(cright);
+ 319  8724 [215]                end else if line<nlines-1 then begin
+ 320  8739 [215]                  updline(pnt,lstart);
+ 321  8756 [215]                  line:=line+1; curpos:=0;
+ 322  8769 [215]                  stop0:=true;
+ 323  8775 [215]                end;
+ 324  8779 [215]         cup,cdown,realESC,CR,rup,rdown,
+ 325  8821 [215]         pgup,pgdown,HOM,pgend: stop0:=true
+ 326  8852 [215]         else begin
+ 327  8861 [215]                if printable(ch1) then begin
+ 328  8873 [215]                  lstch1:=video[lstart+xmax-1];
+ 329  8889 [215]                  lstch1:=chr(ord(lstch1) and $7f);
+ 330  8902 [215]                  lstch2:=video[lstart+xmax-2];
+ 331  8920 [215]                  lstch2:=chr(ord(lstch2) and $7f);
+ 332  8933 [215]                  if curpos>=xmax-1 then begin
+ 333  8947 [215]                    if line>=nlines-1 then newline;
+ 334  8969 [215]                    video[lstart+xmax-1]:=ch1;
+ 335  8979 [215]                    curpos:=0;
+ 336  8992 [215]                    lstch1:=cdown;
+ 337  8998 [215]                  end else begin
+ 338  9005 [215]                    write(inschr); write(ch1);
+ 339  9013 [215]                  end;
+ 340  9013 [215]                  if (lstch1<>' ') or (lstch2<>' ')
+ 341  9026 [215]                    then stop0:=true;
+ 342  9033 [215]                end;
+ 343  9037 [215]              end
+ 344  9037 [215]       end {case};
+ 345  9039 [215]   until stop0;
+ 346  9039 [215] 
+ 347  9046 [215]   updline(pnt,lstart);
+ 348  9060 [215]   if (lstch1<>' ') or (lstch2<>' ') then edlin:=lstch1
+ 349  9078 [215]   else edlin:=ch1;
+ 350  9089 [215]   if (newlineno=0) and
+ 351  9104 [215]      (ch1<>delchr) and (ch1<>rubout) then
+ 352  9119 [215]     savecx:=curpos+1;
+ 353  9128 [215] end;
+ 354  9133 [215] 
+ 355  9134 [204] proc setsubtype(subtype:char);
+ 356  9134 [206] { only set subtype if not already there }
+ 357  9134 [206] var i:integer;
+ 358  9137 [207] begin
+ 359  9137 [207]   i:=0;
+ 360  9141 [207]   repeat
+ 361  9145 [207]     i:=i+1;
+ 362  9151 [207]   until (name[i]=':') or
+ 363  9167 [207]     (name[i]=' ') or (i>=14);
+ 364  9186 [207]   if name[i]<>':' then begin
+ 365  9201 [207]     name[i]:=':';
+ 366  9210 [207]     name[i+1]:=subtype;
+ 367  9221 [207]   end;
+ 368  9229 [207] end;
+ 369  9229 [207] 
+ 370  9230 [205] proc readinput;
+ 371  9230 [206] var maxl1,n:integer;
+ 372  9233 [208] begin
+ 373  9233 [208]   cyclus:=0; drive:=1;
+ 374  9243 [208]   goto(1,1); write(clrscr); goto(1,0);
+ 375  9270 [208]   _agetstring(name,default,cyclus,drive);
+ 376  9310 [208]   setsubtype('P');
+ 377  9318 [208]   _asetfile(name,cyclus,drive,' ');
+ 378  9340 [208]   openr(fno);
+ 379  9346 [208]   nlines := 1; line:=1; topline:=1;
+ 380  9360 [208]   stemp[0]:=ENDMARK;
+ 381  9368 [208]   write(@stemp,trim16(name),'.',hexb(filcyc));
+ 382  9408 [208]   while _strlen(stemp)<17 do _stradd(' ',stemp);
+ 383  9440 [208]   putontop(stemp,17,true);
+ 384  9457 [208]   putontop('Reading',36,true);
+ 385  9477 [208]   maxl1:=maxlines-9;
+ 386  9482 [208]   showtop;
+ 387  9491 [208]   isEOF:=false;
+ 388  9493 [208]   repeat
+ 389  9497 [208]     linepnt[nlines] := rnew;
+ 390  9507 [208]     n:=_strread(fno,linepnt[nlines],isEOF);
+ 391  9539 [208]     nlines := nlines+1;
+ 392  9549 [208]     if (nlines and $1f)=0 then showtop;
+ 393  9571 [208]     until isEOF or (nlines >= maxl1);
+ 394  9584 [208]   showtop;
+ 395  9592 [208]   if nlines >= maxlines-9 then
+ 396  9601 [208]       showerror('Too many lines');
+ 397  9629 [208]   close(fno);
+ 398  9635 [208]   clrmessage;
+ 399  9639 [208]   showall;
+ 400  9643 [208] end;
+ 401  9643 [208] 
+ 402  9644 [206] proc writeoutput;
+ 403  9644 [207] var pos,endpos,nlm1:integer;s,saveline:cpnt;
+ 404  9647 [212] begin
+ 405  9647 [212]   cyclus:=0; drive:=1;
+ 406  9657 [212]   goto(1,1); write(clrscr); goto(1,0);
+ 407  9684 [212]   _asetfile(name,cyclus,drive,' ');
+ 408  9706 [212]   openw(fno);
+ 409  9712 [212]   putontop('Writing',36,true);
+ 410  9732 [212]   nlm1:=nlines-1;
+ 411  9738 [212]   for line:=1 to nlm1 do begin
+ 412  9762 [212]     if (line and $1f)=0 then showtop;
+ 413  9779 [212]     endpos:=lastpos(line);
+ 414  9791 [212]     s:=linepnt[line];
+ 415  9799 [212]     for pos:=0 to endpos do
+ 416  9813 [212]       write(@fno,chr(ord(s[pos]) and $7f));
+ 417  9847 [212]     if (line<nlm1) then write(@fno,CR);
+ 418  9882 [212]   end;
+ 419  9882 [212]   showtop;
+ 420  9900 [212]   close(fno); line:=nlines-1;
+ 421  9912 [212]   showall;
+ 422  9921 [212] end;
+ 423  9921 [212] 
+ 424  9922 [207] proc clrmarks;
+ 425  9922 [208] var x,savel,xm1:integer; s:cpnt;
+ 426  9925 [212] begin
+ 427  9925 [212]   putontop('Clearing marks',36,true);
+ 428  9954 [212]   savel:=line;
+ 429  9954 [212]   for line:=1 to nlines-1 do begin
+ 430  9984 [212]     s:=linepnt[line];
+ 431  9988 [212]     if s[marked]<>chr(0) then begin
+ 432 10008 [212]       xm1:=xmax-1;
+ 433 10015 [212]       for x:=0 to xm1 do
+ 434 10026 [212]         s[x]:=chr(ord(s[x]) and $7f);
+ 435 10056 [212]       s[marked]:=chr(0);
+ 436 10079 [212]       end;
+ 437 10084 [212]     end;
+ 438 10084 [212]   line:=savel; mark:=0;
+ 439 10108 [212] end;
+ 440 10112 [212] 
+ 441 10113 [208] proc find(again:boolean);
+ 442 10113 [210] var pos,x,i:integer;
+ 443 10116 [213]     ch:char;
+ 444 10116 [214]     found:boolean;
+ 445 10116 [215]     s2:cpnt;
+ 446 10116 [216] 
+ 447 10116 [216]   proc checkrest;
+ 448 10116 [217]   var failed:boolean;
+ 449 10119 [218]       x1:integer;
+ 450 10119 [219]       s1:cpnt;
+ 451 10119 [220]   begin
+ 452 10119 [220]     failed:=false; pos:=2; x1:=x+1;
+ 453 10139 [220]     while (fs[pos]<>ENDMARK) and (x1<xmax) do begin
+ 454 10168 [220]       s1:=linepnt[line];
+ 455 10172 [220]       if s1[x1] <> fs[pos] then failed:=true;
+ 456 10206 [220]       pos:=pos+1; x1:=x1+1;
+ 457 10227 [220]       end;
+ 458 10232 [220]      if (failed=false) and (fs[pos]=ENDMARK)
+ 459 10254 [220]       then found:=true;
+ 460 10261 [220]   end;
+ 461 10265 [220] 
+ 462 10266 [217] begin
+ 463 10266 [217]   clrmessage;
+ 464 10272 [217]   if not again then _strcpy(stemp,fs);
+ 465 10294 [217]   if fs[0]=ENDMARK then begin
+ 466 10305 [217]     {empty string -> delete all marks}
+ 467 10308 [217]     clrmarks;
+ 468 10312 [217]     end
+ 469 10312 [217]   else begin
+ 470 10315 [217]     putontop('Searching',36,true);
+ 471 10337 [217]     found:=false;
+ 472 10339 [217]     repeat
+ 473 10343 [217]       x:=0;
+ 474 10345 [217]       repeat
+ 475 10349 [217]         pos:=1;
+ 476 10351 [217]         s2:=linepnt[line];
+ 477 10359 [217]         if s2[x]=fs[pos] then checkrest;
+ 478 10395 [217]         x:=x+1;
+ 479 10401 [217]         until found or (x>=xmax);
+ 480 10417 [217]       if (line and $0f)=0 then showtop;
+ 481 10438 [217]       line:=line+1;
+ 482 10444 [217]       until found or (line>=nlines);
+ 483 10462 [217]     if found then begin
+ 484 10470 [217]       line:=line-1; x:=x-1; i:=1;
+ 485 10497 [217]       s2:=linepnt[line];
+ 486 10505 [217]       savecx:=x+i;
+ 487 10517 [217]       s2[marked]:=chr(1);
+ 488 10530 [217]       while fs[i]<>ENDMARK do begin
+ 489 10551 [217]         s2[x+i-1]:=chr(ord(s2[x+i-1]) or $80);
+ 490 10584 [217]          i:=i+1;
+ 491 10595 [217]         end
+ 492 10600 [217]       end
+ 493 10600 [217]     else begin
+ 494 10606 [217]       line:=nlines-1;
+ 495 10612 [217]     end;
+ 496 10617 [217]     showtop;
+ 497 10621 [217]   end
+ 498 10621 [217] end;
+ 499 10621 [217] 
+ 500 10622 [209] proc insertline;
+ 501 10622 [210] var i:integer;
+ 502 10625 [211]     s1,s2:cpnt;
+ 503 10625 [213] begin
+ 504 10625 [213]   if nlines<maxlines-1 then begin
+ 505 10638 [213]     if line<mark then mark:=mark+1;
+ 506 10659 [213]     if line<nlines-1 then begin
+ 507 10676 [213]       for i:=nlines-1 downto line+1 do
+ 508 10696 [213]         linepnt[i+1]:=linepnt[i];
+ 509 10717 [213]       end;
+ 510 10739 [213]     linepnt[line+1]:=rnew;
+ 511 10752 [213]     s1:=linepnt[line+1]; s2:=linepnt[line];
+ 512 10775 [213]     for i:=0 to xmax-1 do s1[i]:=' ';
+ 513 10809 [213]     for i:=curpos to xmax-1 do begin
+ 514 10848 [213]       s1[i-curpos]:=s2[i]; s2[i]:=' ';
+ 515 10876 [213]       end;
+ 516 10880 [213]     line:=line+1; nlines:=nlines+1;
+ 517 10911 [213]     savecx:=1; chkline; chktop(false); showall;
+ 518 10938 [213]   end;
+ 519 10938 [213] end;
+ 520 10938 [213] 
+ 521 10939 [210] proc paste;
+ 522 10939 [211] var l,i,saveline:integer; s1,s2:cpnt;
+ 523 10942 [216] begin
+ 524 10942 [216]   saveline:=line;
+ 525 10944 [216]   if nlines+nmarks<maxlines then begin
+ 526 10965 [216]     if (line>=mark+nmarks) or
+ 527 10982 [216]           (line<mark) then begin
+ 528 10992 [216]       putontop('Pasting',36,true);
+ 529 11015 [216]       for l:=0 to nmarks-1 do begin
+ 530 11037 [216]         for i:=nlines-1 downto line do
+ 531 11048 [216]           linepnt[i+1]:=linepnt[i];
+ 532 11072 [216]         nlines:=nlines+1;
+ 533 11100 [216]         if mark>line then mark:=mark+1;
+ 534 11123 [216]         linepnt[line]:=rnew;
+ 535 11138 [216]         s1:=linepnt[line];
+ 536 11146 [216]         s2:=linepnt[mark+l];
+ 537 11163 [216]         for i:=0 to xmax do s1[i]:=s2[i];
+ 538 11200 [216]         s1[marked]:=chr($80);
+ 539 11224 [216]         line:=line+1;
+ 540 11235 [216]       end;
+ 541 11240 [216]       showall;
+ 542 11258 [216]     end else showerror('Cannot paste here');
+ 543 11287 [216]   end else showerror('Error: Out of memory');
+ 544 11319 [216]   line:=saveline; chktop(false);
+ 545 11335 [216] end;
+ 546 11335 [216] 
+ 547 11336 [211] proc move;
+ 548 11336 [212] var l,i,saveline:integer; s1,s2,savpnt:cpnt;
+ 549 11339 [218] begin
+ 550 11339 [218]   saveline:=line;
+ 551 11341 [218]   if (line>=mark+nmarks) or
+ 552 11363 [218]         (line<mark) then begin
+ 553 11373 [218]     putontop('Moving',36,true);
+ 554 11395 [218]     for l:=0 to nmarks-1 do begin
+ 555 11417 [218]       savpnt:=linepnt[mark];
+ 556 11421 [218]       if mark>line then begin
+ 557 11438 [218]         for i:=mark-1 downto line do
+ 558 11452 [218]           linepnt[i+1]:=linepnt[i];
+ 559 11476 [218]         linepnt[line]:=savpnt;
+ 560 11502 [218]         line:=line+1; mark:=mark+1;
+ 561 11527 [218]       end else begin
+ 562 11535 [218]         for i:=mark+1 to line-1 do
+ 563 11552 [218]           linepnt[i-1]:=linepnt[i];
+ 564 11573 [218]         linepnt[line-1]:=savpnt;
+ 565 11602 [218]         saveline:=saveline-1;
+ 566 11616 [218]       end;
+ 567 11621 [218]     end;
+ 568 11621 [218]     showall;
+ 569 11639 [218]   end else showerror('Cannot move here');
+ 570 11667 [218]   line:=saveline; mark:=saveline;
+ 571 11675 [218]   chktop(false);
+ 572 11691 [218] end;
+ 573 11691 [218] 
+ 574 11692 [212] func doesc: boolean;
+ 575 11692 [214] var ch:char;
+ 576 11695 [215]     i,j,n:integer;
+ 577 11695 [218]     s,savl:cpnt;
+ 578 11695 [220] begin
+ 579 11695 [220]   clrmessage;
+ 580 11701 [220]   doesc:=false; savecx:=1;
+ 581 11709 [220]   getinput(ch,n,stemp);
+ 582 11739 [220]   if (ch='f') and (stemp[0]<>' ') and
+ 583 11757 [220]     (_strlen(stemp)<>0) then
+ 584 11773 [220]     showerror('Expected f xxx')
+ 585 11794 [220]   else if (ch<>'l') and (ch<>'d') and
+ 586 11817 [220]     (ch<>'c') and (n>0) then
+ 587 11833 [220]     showerror('n>1 not allowed')
+ 588 11855 [220]   else begin
+ 589 11864 [220]     case ch of
+ 590 11864 [220]       't': begin {top}
+ 591 11875 [220]              line:=1; chktop(true);
+ 592 11889 [220]            end;
+ 593 11889 [220]       'b': begin {bottom}
+ 594 11899 [220]              line:=nlines-1; chktop(true);
+ 595 11918 [220]            end;
+ 596 11918 [220]       'l': begin {goto line}
+ 597 11928 [220]              line:=n; chkline; chktop(true);
+ 598 11948 [220]            end;
+ 599 11948 [220]       'f','a': begin {find string (again)}
+ 600 11965 [220]              find(ch='a'); chkline; chktop(false);
+ 601 11990 [220]              showall;
+ 602 11994 [220]            end;
+ 603 11994 [220]       'z': begin {clear marks}
+ 604 12004 [220]              clrmarks; showall;
+ 605 12012 [220]            end;
+ 606 12012 [220]       'c': begin {mark lines for copy}
+ 607 12022 [220]              clrmarks;
+ 608 12026 [220]              if n<1 then n:=1;
+ 609 12038 [220]              if n>nlines-line then n:=nlines-line;
+ 610 12063 [220]              mark:=line;
+ 611 12072 [220]              nmarks:=n;
+ 612 12080 [220]              for i:=0 to n-1 do begin
+ 613 12110 [220]                s:=linepnt[line+i];
+ 614 12119 [220]                for j:=0 to xmax-1 do
+ 615 12137 [220]                  s[j]:= chr(ord(s[j]) or $80);
+ 616 12164 [220]                s[marked]:=chr(1);
+ 617 12187 [220]              end;
+ 618 12192 [220]              showall;
+ 619 12210 [220]            end;
+ 620 12210 [220]       'p': begin {paste copied lines}
+ 621 12220 [220]              if mark=0 then
+ 622 12226 [220]                showerror('Error: Nothing copied')
+ 623 12254 [220]              else paste;
+ 624 12267 [220]            end;
+ 625 12267 [220]       'm': begin {move copied lines}
+ 626 12277 [220]              if mark=0 then
+ 627 12283 [220]                showerror('Error: Nothing copied')
+ 628 12311 [220]              else move;
+ 629 12324 [220]            end;
+ 630 12324 [220]       'd': begin {delete n lines}
+ 631 12334 [220]              if n<1 then n:=1;
+ 632 12346 [220]              if line+n=maxlines-3 then
+ 633 12364 [220]                n:=maxlines-3-line;
+ 634 12375 [220]              for i:=1 to n do begin
+ 635 12403 [220]                delline; line:=line+1;
+ 636 12413 [220]              end;
+ 637 12418 [220]              chkline; chktop(false); showall;
+ 638 12448 [220]            end;
+ 639 12448 [220]       'w': writeoutput; {write output}
+ 640 12465 [220]       'q': begin {write output and quit}
+ 641 12472 [220]              writeoutput; doesc:=true;
+ 642 12478 [220]            end;
+ 643 12482 [220]       'k': doesc:=true; {kill program}
+ 644 12501 [220]       '?','h': showerror('tb/l/fg/cpm/d/wqk/?h');
+ 645 12544 [220]       ENDMARK: begin end
+ 646 12554 [220]       else showerror('tb/l/faz/cpm/d/wqk/?')
+ 647 12580 [220]     end {case};
+ 648 12588 [220]   end;
+ 649 12588 [220]   clrmessage;
+ 650 12592 [220] end;
+ 651 12592 [220] 
+ 652 12593 [214] proc insert(ch:char;l:integer);
+ 653 12593 [217] { insert char at start of line (recursive) }
+ 654 12593 [217] var i,y:integer;
+ 655 12596 [219]     pnt:cpnt;
+ 656 12596 [220]     lstch1,lstch2:char;
+ 657 12596 [222] begin
+ 658 12596 [222]   if l>=nlines then newline;
+ 659 12614 [222]   pnt:=linepnt[l];
+ 660 12618 [222]   lstch1:=chr(ord(pnt[xmax-1]) and $7f);
+ 661 12640 [222]   lstch2:=chr(ord(pnt[xmax-2]) and $7f);
+ 662 12659 [222]   if (lstch1<>' ') or (lstch2<>' ')
+ 663 12677 [222]     then insert(lstch1,l+1);
+ 664 12699 [222]   for i:=xmax-2 downto 0 do pnt[i+1]:=pnt[i];
+ 665 12734 [222]   pnt[0]:=ch; y:=l-topline+1;
+ 666 12775 [222]   if (y>0) and (y<scrlins) then showline(pnt,y);
+ 667 12812 [222] end;
+ 668 12812 [222] 
+ 669 12813 [215] begin {main}
+ 670 12813 [215]   write(PRTOFF);
+ 671 12819 [215]   for ig:=0 to maxlines-1 do linepnt[ig]:=nil;
+ 672 12846 [215]   stemp:=_new;
+ 673 12870 [215]   stemp2:=_new;
+ 674 12880 [215]   fs:=_new;
+ 675 12890 [215]   setnumlin($0f,$37);
+ 676 12904 [215]   write(HOM,clrscr);
+ 677 12910 [215]   putontop('Line xxx of xxx',0,true);
+ 678 12938 [215]   relpnt:=maxlines-1;
+ 679 12943 [215]   mark:=0; savecx:=1;
+ 680 12956 [215]   clrmessage;
+ 681 12964 [215]   readinput;
+ 682 12968 [215]   fs[0]:=ENDMARK;
+ 683 12972 [215]   putontop(title,36,true);
+ 684 12990 [215]   topline:= 1;
+ 685 12992 [215]   line:=1;
+ 686 12998 [215]   showall;
+ 687 13006 [215]   stop:=false;
+ 688 13008 [215] 
+ 689 13012 [215]   repeat
+ 690 13012 [215]     showtop;
+ 691 13016 [215]     chi:=edlin(linepnt[line],newlineno);
+ 692 13040 [215]     if newlineno<>0 then begin
+ 693 13051 [215]       line:=newlineno;
+ 694 13054 [215]       chktop(true);
+ 695 13070 [215]     end
+ 696 13070 [215]     else if printable(chi) then insert(chi,line+1)
+ 697 13098 [215]     else case chi of
+ 698 13108 [215]       cup,cdown,rup,rdown: begin
+ 699 13140 [215]              if (chi=cup) or (chi=rup)
+ 700 13153 [215]                then line:=line-1
+ 701 13162 [215]              else
+ 702 13164 [215]                line:=line+1;
+ 703 13178 [215]              chkline;
+ 704 13187 [215]              if curpos>lastpos(line)+2 then
+ 705 13204 [215]                savecx:=lastpos(line)+2;
+ 706 13223 [215]              chktop(true);
+ 707 13236 [215]            end;
+ 708 13236 [215]       pgup: begin
+ 709 13246 [215]              line:=line-15; chkline; chktop(true);
+ 710 13269 [215]            end;
+ 711 13269 [215]       pgdown: begin
+ 712 13279 [215]              line:=line+15; chkline; chktop(true);
+ 713 13302 [215]            end;
+ 714 13302 [215]       HOM: begin
+ 715 13312 [215]              line:=1; savecx:=1; chktop(true);
+ 716 13332 [215]            end;
+ 717 13332 [215]       pgend: begin
+ 718 13342 [215]              line:=nlines-1; savecx:=1; chktop(true);
+ 719 13367 [215]            end;
+ 720 13367 [215]       CR:  insertline;
+ 721 13381 [215]       realESC: if doesc then stop:=true
+ 722 13400 [215]     end {case};
+ 723 13408 [215]     until stop;
+ 724 13408 [215]   setnumlin($54,$2f);
+ 725 13425 [215]   writeln(HOM, clrscr);
+ 726 13437 [215]   dummy:=_freedrv(FILDRV,true);
+ 727 13450 [215] end.
+ 728 13454 [215] 
+Code length:           13453
+Compiler stack size:   187/400
 Ident stack size:      222/350

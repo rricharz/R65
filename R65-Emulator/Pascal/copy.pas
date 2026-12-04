@@ -50,10 +50,7 @@ begin
       else isblockf:=false
     end
   else
-    begin
-      writeln(INVVID,'Cannot copy',NORVID);
-      _abort;
-    end;
+    isblockf := true;
 end;
 
 { **** blockload ***** }

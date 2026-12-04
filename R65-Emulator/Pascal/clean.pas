@@ -128,7 +128,7 @@ begin { main }
       end else {deleted}
         sdel:=sdel+(filsiz shr 8);
     end else {end mark}
-      sfree:=2560-filloc;
+      sfree:=4096-filloc;
     index:=index+1
   until (index>=255) or (filtyp=chr(0));
   call(aenddo);

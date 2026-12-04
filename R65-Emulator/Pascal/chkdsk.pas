@@ -22,7 +22,7 @@ const aprepdo  = $f4a7;
       aenddo   = $f625;
       agetentx = $f63a;
       MAXENT   = 255;    {number of entries in table}
-      TSECTORS = 2560;   {number of sectors on disk }
+      TSECTORS = 4096;   {number of sectors on disk }
       TEND     = chr(0); {end mark last used entry  }
 
 mem

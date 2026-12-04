@@ -43,7 +43,7 @@ const aprepdo =$f4a7;
       agetentx=$f63a;
       aenddo  =$f625;
 
-      TSECTORS = 2560;   { size of disk in pages }
+      TSECTORS = 4096;   { size of disk in pages }
       MAXENT   = 255;    { max number of entries }
       TEND     = chr(0); { end mark of table }
 

@@ -39,8 +39,8 @@
 // FLOPPY CONFIGURATION:
 //   2 drives
 //   256 byte sectors
-#define RPERTR 16  // number of sectors per track
-#define NTRACKS 160 // number of tracks
+#define RPERTR   16  // number of sectors per track
+#define NTRACKS 256  // number of tracks
 
 #include <stdio.h>
 #include <stdint.h>

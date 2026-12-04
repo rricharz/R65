@@ -1,222 +1,222 @@
    1     4 
-   2     4 {             *****************               }
-   3     4 {             *               *               }
-   4     4 {             *   putsource   *               }
-   5     4 {             *               *               }
-   6     4 {             *****************               }
-   7     4 
-   8     4 {   move the source file from the WORK disk   }
-   9     4 {   on the disk SOURCEPASCAL or SOURCECOMPIL  }
-  10     4 
-  11     4 {   usage: putsource filename                 }
-  12     4 
-  13     4 {   2019 rricharz (r77@bluewin.ch)            }
-  14     4 
-  15     4 {   03/31/2026 rricharz                       }
-  16     4 {   removed clean and pack on drive PSOURCE   }
-  17     4 {   Instead added display of free space       }
-  18     4 
-  19     4 
-  20     4 program putsource;
-  21     4 uses syslib,arglib,filelib,wildlib;
-  22  2979 
-  23  2979 const afloppy = $c827; { exdos vector }
-  24  2982       aexport = $c82a; { exdos vector }
-  25  2982       CUP    = chr($1a);
-  26  2982       VERBOSE = false;
-  27  2982 
-  28  2982 var cyclus,drive,k,dummy,free: integer;
-  29  2982     fname,dname: array[15] of char;
-  30  2982     default,ok: boolean;
-  31  2982 
-  32  2982 {$I IFILE:P}
-{I:IFILE:}  1  2982 { IFILE:P - common file handling procedures }
-{I:IFILE:}  2  2982 
-{I:IFILE:}  3  2982 proc writename_nobl(text: array[15] of char);
-{I:IFILE:}  4  2982 { write name without blanks }
-{I:IFILE:}  5  2982 var i: integer;
-{I:IFILE:}  6  2985 begin
-{I:IFILE:}  7  2985   for i:=0 to 15 do
-{I:IFILE:}  8  2995     if text[i]<>' ' then write(text[i]);
-{I:IFILE:}  9  3027 end;
-{I:IFILE:} 10  3041 
-{I:IFILE:} 11  3042 proc setsubtype(subtype:char);
-{I:IFILE:} 12  3042 var i:integer;
-{I:IFILE:} 13  3045 begin
-{I:IFILE:} 14  3045   i:=0;
-{I:IFILE:} 15  3049   repeat
-{I:IFILE:} 16  3053     i:=i+1;
-{I:IFILE:} 17  3059   until (fname[i]=':') or
-{I:IFILE:} 18  3075     (fname[i]=' ') or (i>=14);
-{I:IFILE:} 19  3094   fname[i]:=':';
-{I:IFILE:} 20  3104   fname[i+1]:=subtype;
-{I:IFILE:} 21  3115 end;
-{I:IFILE:} 22  3123 
-{I:IFILE:} 23  3124 func contains(t:array[7] of char):boolean;
-{I:IFILE:} 24  3124 { check for substring in fname }
-{I:IFILE:} 25  3124 { the substring must end with a blank }
-{I:IFILE:} 26  3124 var i,i1,j:integer;
-{I:IFILE:} 27  3127     found:boolean;
-{I:IFILE:} 28  3127 begin
-{I:IFILE:} 29  3127   i:=0; found:=false;
-{I:IFILE:} 30  3137   repeat
-{I:IFILE:} 31  3141     j:=0;
-{I:IFILE:} 32  3143     if fname[i]=t[j] then begin
-{I:IFILE:} 33  3164       i1:=i;
-{I:IFILE:} 34  3167       repeat
-{I:IFILE:} 35  3175         i1:=i1+1;
-{I:IFILE:} 36  3181         j:=j+1;
-{I:IFILE:} 37  3192         found:=t[j]=' ';
-{I:IFILE:} 38  3207       until (i1>14) or (fname[i1]<>t[j])
-{I:IFILE:} 39  3231                              or found;
-{I:IFILE:} 40  3237     end;
-{I:IFILE:} 41  3245     i:=i+1;
-{I:IFILE:} 42  3251   until found or (i>15);
-{I:IFILE:} 43  3267   contains:=found;
-{I:IFILE:} 44  3271 end;
-{I:IFILE:} 45  3279 
-{I:IFILE:} 46  3280 
-{I:IFILE:} 47  3280 func letter(ch:char):boolean;
-{I:IFILE:} 48  3280 begin
-{I:IFILE:} 49  3280   letter:=(ch>='A') and (ch<='Z');
-{I:IFILE:} 50  3299 end;
-{I:IFILE:} 51  3304 
-{I:IFILE:} 52  3305 proc setargs(name:array[15] of char;
-{I:IFILE:} 53  3305   _carg0,cyc,drv:integer);
-{I:IFILE:} 54  3305 var k9:integer;
-{I:IFILE:} 55  3308 begin
-{I:IFILE:} 56  3308   ARGTYPE[_carg0]:='s';
-{I:IFILE:} 57  3316     for k9:=0 to 7 do
-{I:IFILE:} 58  3330       ARGLIST[_carg0+k9]:=
-{I:IFILE:} 59  3348         ord(packed(name[2*k9+1],
-{I:IFILE:} 60  3358                     name[2*k9]));
-{I:IFILE:} 61  3374     ARGTYPE[_carg0+8]:='i';
-{I:IFILE:} 62  3405     ARGLIST[_carg0+8]:=cyc;
-{I:IFILE:} 63  3418     ARGTYPE[_carg0+9]:='i';
-{I:IFILE:} 64  3439     ARGLIST[_carg0+9]:=drv;
-{I:IFILE:} 65  3452 end;
-{I:IFILE:} 66  3464 
-{I:IFILE:} 67  3465 proc setargi(val,_carg0:integer);
-{I:IFILE:} 68  3465 begin
-{I:IFILE:} 69  3465   ARGTYPE[_carg0]:='i';
-{I:IFILE:} 70  3476   ARGLIST[_carg0]:=val;
-{I:IFILE:} 71  3486 end;
-{I:IFILE:} 72  3498 
-  33  3499 
-  34  3499 begin
-  35  3499   ok:=true;
-  36  3503   FILERR:=0;
-  37  3509   { get the argument (file name) }
-  38  3513   cyclus:=0; drive:=0;
-  39  3521   _agetstring(fname,default,cyclus,drive);
-  40  3565   if default or not letter(fname[0]) then
-  41  3583     writeln('Usage: putsource filename')
-  42  3614   else begin
-  43  3623     setsubtype('P');
-  44  3631       dname:='PSOURCE         ';
-  45  3649     { make sure that WORK is on drive 1 }
-  46  3655     if VERBOSE then
-  47  3657       writeln('Putting disk WORK in drive 1');
-  48  3695     cyclus:=0; drive:=1;
-  49  3703     _asetfile('WORK            ',cyclus,drive,' ');
-  50  3741     call(afloppy);
-  51  3745     if (FILERR<>0) then ok:=false;
-  52  3756     { make sure that dname is on drive 0 }
-  53  3760     if VERBOSE then begin
-  54  3762       write('Putting disk ');
-  55  3779       _writename(dname);
-  56  3791       writeln(' in drive 0');
-  57  3809     end;
-  58  3809     cyclus:=0; drive:=0;
-  59  3817     _asetfile(dname,cyclus,drive,' ');
-  60  3843     call(afloppy);
-  61  3847     if (FILERR<>0) then ok:=false;
-  62  3858 { copy the source file }
-  63  3862     if ok then begin
-  64  3866       if VERBOSE then begin
-  65  3871         write('Saving and exporting ');
-  66  3896         _writename(fname);
-  67  3908         writeln;
-  68  3908         end;
-  69  3914       setargs(fname,0,0,1);
-  70  3932       ARGTYPE[10]:='i';
-  71  3936       ARGLIST[10]:=0; {copy to drive 0}
-  72  3954       ARGTYPE[11]:=chr(0);
-  73  3958       cyclus:=0; drive:=0; FILERR:=0;
-  74  3979       _runprog('COPY:R          ',cyclus,drive);
-  75  4015     end;
-  76  4015     if (FILERR<>0) or (RUNERR<>0) then begin
-  77  4028       ok:=false;
-  78  4033       if FILERR=6 then
-  79  4042         writeln(INVVID,
-  80  4048           'Source file not found',NORVID)
-  81  4073       else
-  82  4080         writeln(INVVID,'Copy failed',NORVID);
-  83  4107     end else begin {if successfull}
-  84  4110       setargi(FILCYC,8);
-  85  4122 { export the source file }
-  86  4122       if VERBOSE then
-  87  4124         write('Exporting the source file')
-  88  4153       else
-  89  4153         write(CUP);
-  90  4159       FILDRV:=1;
-  91  4161       call(aexport);
-  92  4169       writeln('e');
-  93  4177 
-  94  4177       { delete the source file               }
-  95  4177       if VERBOSE then
-  96  4179         writeln('Deleting source file(s) on WORK');
-  97  4220       drive:=0; FILERR:=0;
-  98  4228       setargi(0,8);
-  99  4242       setargs('/Q              ', 10, 0, 0);
- 100  4272       _runprog('DELETE:R        ',cyclus,drive);
- 101  4304       if (FILERR<>0) or (RUNERR<>0) then  begin
- 102  4317         ok:=false;
- 103  4322         writeln(INVVID,
- 104  4328            'Deleting original failed',NORVID);
- 105  4363       end;
- 106  4363 
- 107  4363       { check free space on destination drive }
- 108  4363       free:=_freedrv(0,false);
- 109  4375       if free<20 then write(INVVID);
- 110  4392       writeln( 'Free space on drive PSOURCE ',
- 111  4421             free,'%',NORVID);
- 112  4437 
- 113  4437       { clean the destination drive                }
- 114  4437       { setargi(0,0);                              }
- 115  4437       { ARGTYPE[1]:=chr(0);                        }
- 116  4437       { cyclus:=0; drive:=0; FILERR:=0; RUNERR:=0; }
- 117  4437       { _runprog('CLEAN:R         ',cyclus,drive); }
- 118  4437       { if (FILERR<>0) or (RUNERR<>0) then begin   }
- 119  4437       {    ok:=false;                              }
- 120  4437       {    writeln(INVVID,                         }
- 121  4437       {       'Cleaning PSOURCE failed',NORVID);   }
- 122  4437       { end;                                       }
- 123  4437 
- 124  4437       { pack the destination drive                 }
- 125  4437       { writeln('Packing PSOURCE');                }
- 126  4437       { setargi(0,0);                              }
- 127  4437       { ARGTYPE[1]:=chr(0);                        }
- 128  4437       { cyclus:=0; drive:=0; FILERR:=0;            }
- 129  4437       { _runprog('PACK:R          ',cyclus,drive); }
- 130  4437       { if (FILERR<>0) or (RUNERR<>0) then         }
- 131  4437       {  ok:=false;                                }
- 132  4437     end;
- 133  4437 
- 134  4437     { make sure that PASCAL is on drive 0 }
- 135  4437     if VERBOSE then
- 136  4439       writeln('Putting disk PASCAL in drive 0');
- 137  4479     cyclus:=0; drive:=0;
- 138  4487     _asetfile('PASCAL          ',cyclus,drive,' ');
- 139  4525     call(afloppy);
- 140  4529     if (FILERR<>0) then ok:=false;
- 141  4540   end;
- 142  4544   if not ok then begin
- 143  4549     writeln(INVVID,'Putsource failed',NORVID);
- 144  4581     FILERR:=0; RUNERR:=0;
- 145  4589   end
- 146  4593 end.
- 147  4593 
-Code length:           4592
-Compiler stack size:   100
-Ident stack size:      108/256
+   2     4 [  0] {             *****************               }
+   3     4 [  0] {             *               *               }
+   4     4 [  0] {             *   putsource   *               }
+   5     4 [  0] {             *               *               }
+   6     4 [  0] {             *****************               }
+   7     4 [  0] 
+   8     4 [  0] {   move the source file from the WORK disk   }
+   9     4 [  0] {   on the disk SOURCEPASCAL or SOURCECOMPIL  }
+  10     4 [  0] 
+  11     4 [  0] {   usage: putsource filename                 }
+  12     4 [  0] 
+  13     4 [  0] {   2019 rricharz (r77@bluewin.ch)            }
+  14     4 [  0] 
+  15     4 [  0] {   03/31/2026 rricharz                       }
+  16     4 [  0] {   removed clean and pack on drive PSOURCE   }
+  17     4 [  0] {   Instead added display of free space       }
+  18     4 [  0] 
+  19     4 [  0] 
+  20     4 [  0] program putsource;
+  21     4 [  0] uses syslib,arglib,filelib,wildlib;
+  22  2719 [ 86] 
+  23  2719 [ 86] const afloppy = $c827; { exdos vector }
+  24  2722 [ 87]       aexport = $c82a; { exdos vector }
+  25  2722 [ 88]       CUP    = chr($1a);
+  26  2722 [ 89]       VERBOSE = false;
+  27  2722 [ 90] 
+  28  2722 [ 90] var cyclus,drive,k,dummy,free: integer;
+  29  2722 [ 95]     fname,dname: array[15] of char;
+  30  2722 [ 97]     default,ok: boolean;
+  31  2722 [ 99] 
+  32  2722 [ 99] {$I IFILE:P}
+{I:IFILE:}  1  2722 [ 99] { IFILE:P - common file handling procedures }
+{I:IFILE:}  2  2722 [ 99] 
+{I:IFILE:}  3  2722 [ 99] proc writename_nobl(text: array[15] of char);
+{I:IFILE:}  4  2722 [101] { write name without blanks }
+{I:IFILE:}  5  2722 [101] var i: integer;
+{I:IFILE:}  6  2725 [102] begin
+{I:IFILE:}  7  2725 [102]   for i:=0 to 15 do
+{I:IFILE:}  8  2735 [102]     if text[i]<>' ' then write(text[i]);
+{I:IFILE:}  9  2767 [102] end;
+{I:IFILE:} 10  2781 [102] 
+{I:IFILE:} 11  2782 [100] proc setsubtype(subtype:char);
+{I:IFILE:} 12  2782 [102] var i:integer;
+{I:IFILE:} 13  2785 [103] begin
+{I:IFILE:} 14  2785 [103]   i:=0;
+{I:IFILE:} 15  2789 [103]   repeat
+{I:IFILE:} 16  2793 [103]     i:=i+1;
+{I:IFILE:} 17  2799 [103]   until (fname[i]=':') or
+{I:IFILE:} 18  2815 [103]     (fname[i]=' ') or (i>=14);
+{I:IFILE:} 19  2834 [103]   fname[i]:=':';
+{I:IFILE:} 20  2844 [103]   fname[i+1]:=subtype;
+{I:IFILE:} 21  2855 [103] end;
+{I:IFILE:} 22  2863 [103] 
+{I:IFILE:} 23  2864 [101] func contains(t:array[7] of char):boolean;
+{I:IFILE:} 24  2864 [104] { check for substring in fname }
+{I:IFILE:} 25  2864 [104] { the substring must end with a blank }
+{I:IFILE:} 26  2864 [104] var i,i1,j:integer;
+{I:IFILE:} 27  2867 [107]     found:boolean;
+{I:IFILE:} 28  2867 [108] begin
+{I:IFILE:} 29  2867 [108]   i:=0; found:=false;
+{I:IFILE:} 30  2877 [108]   repeat
+{I:IFILE:} 31  2881 [108]     j:=0;
+{I:IFILE:} 32  2883 [108]     if fname[i]=t[j] then begin
+{I:IFILE:} 33  2904 [108]       i1:=i;
+{I:IFILE:} 34  2907 [108]       repeat
+{I:IFILE:} 35  2915 [108]         i1:=i1+1;
+{I:IFILE:} 36  2921 [108]         j:=j+1;
+{I:IFILE:} 37  2932 [108]         found:=t[j]=' ';
+{I:IFILE:} 38  2947 [108]       until (i1>14) or (fname[i1]<>t[j])
+{I:IFILE:} 39  2971 [108]                              or found;
+{I:IFILE:} 40  2977 [108]     end;
+{I:IFILE:} 41  2985 [108]     i:=i+1;
+{I:IFILE:} 42  2991 [108]   until found or (i>15);
+{I:IFILE:} 43  3007 [108]   contains:=found;
+{I:IFILE:} 44  3011 [108] end;
+{I:IFILE:} 45  3019 [108] 
+{I:IFILE:} 46  3020 [103] 
+{I:IFILE:} 47  3020 [103] func letter(ch:char):boolean;
+{I:IFILE:} 48  3020 [106] begin
+{I:IFILE:} 49  3020 [106]   letter:=(ch>='A') and (ch<='Z');
+{I:IFILE:} 50  3039 [106] end;
+{I:IFILE:} 51  3044 [106] 
+{I:IFILE:} 52  3045 [105] proc setargs(name:array[15] of char;
+{I:IFILE:} 53  3045 [107]   _carg0,cyc,drv:integer);
+{I:IFILE:} 54  3045 [110] var k9:integer;
+{I:IFILE:} 55  3048 [111] begin
+{I:IFILE:} 56  3048 [111]   ARGTYPE[_carg0]:='s';
+{I:IFILE:} 57  3056 [111]     for k9:=0 to 7 do
+{I:IFILE:} 58  3070 [111]       ARGLIST[_carg0+k9]:=
+{I:IFILE:} 59  3088 [111]         ord(packed(name[2*k9+1],
+{I:IFILE:} 60  3098 [111]                     name[2*k9]));
+{I:IFILE:} 61  3114 [111]     ARGTYPE[_carg0+8]:='i';
+{I:IFILE:} 62  3145 [111]     ARGLIST[_carg0+8]:=cyc;
+{I:IFILE:} 63  3158 [111]     ARGTYPE[_carg0+9]:='i';
+{I:IFILE:} 64  3179 [111]     ARGLIST[_carg0+9]:=drv;
+{I:IFILE:} 65  3192 [111] end;
+{I:IFILE:} 66  3204 [111] 
+{I:IFILE:} 67  3205 [106] proc setargi(val,_carg0:integer);
+{I:IFILE:} 68  3205 [109] begin
+{I:IFILE:} 69  3205 [109]   ARGTYPE[_carg0]:='i';
+{I:IFILE:} 70  3216 [109]   ARGLIST[_carg0]:=val;
+{I:IFILE:} 71  3226 [109] end;
+{I:IFILE:} 72  3238 [109] 
+  33  3239 [107] 
+  34  3239 [107] begin
+  35  3239 [107]   ok:=true;
+  36  3243 [107]   FILERR:=0;
+  37  3249 [107]   { get the argument (file name) }
+  38  3253 [107]   cyclus:=0; drive:=0;
+  39  3261 [107]   _agetstring(fname,default,cyclus,drive);
+  40  3305 [107]   if default or not letter(fname[0]) then
+  41  3323 [107]     writeln('Usage: putsource filename')
+  42  3354 [107]   else begin
+  43  3363 [107]     setsubtype('P');
+  44  3371 [107]       dname:='PSOURCE         ';
+  45  3389 [107]     { make sure that WORK is on drive 1 }
+  46  3395 [107]     if VERBOSE then
+  47  3397 [107]       writeln('Putting disk WORK in drive 1');
+  48  3435 [107]     cyclus:=0; drive:=1;
+  49  3443 [107]     _asetfile('WORK            ',cyclus,drive,' ');
+  50  3481 [107]     call(afloppy);
+  51  3485 [107]     if (FILERR<>0) then ok:=false;
+  52  3496 [107]     { make sure that dname is on drive 0 }
+  53  3500 [107]     if VERBOSE then begin
+  54  3502 [107]       write('Putting disk ');
+  55  3519 [107]       _writename(dname);
+  56  3531 [107]       writeln(' in drive 0');
+  57  3549 [107]     end;
+  58  3549 [107]     cyclus:=0; drive:=0;
+  59  3557 [107]     _asetfile(dname,cyclus,drive,' ');
+  60  3583 [107]     call(afloppy);
+  61  3587 [107]     if (FILERR<>0) then ok:=false;
+  62  3598 [107] { copy the source file }
+  63  3602 [107]     if ok then begin
+  64  3606 [107]       if VERBOSE then begin
+  65  3611 [107]         write('Saving and exporting ');
+  66  3636 [107]         _writename(fname);
+  67  3648 [107]         writeln;
+  68  3648 [107]         end;
+  69  3654 [107]       setargs(fname,0,0,1);
+  70  3672 [107]       ARGTYPE[10]:='i';
+  71  3676 [107]       ARGLIST[10]:=0; {copy to drive 0}
+  72  3694 [107]       ARGTYPE[11]:=chr(0);
+  73  3698 [107]       cyclus:=0; drive:=0; FILERR:=0;
+  74  3719 [107]       _runprog('COPY:R          ',cyclus,drive);
+  75  3755 [107]     end;
+  76  3755 [107]     if (FILERR<>0) or (RUNERR<>0) then begin
+  77  3768 [107]       ok:=false;
+  78  3773 [107]       if FILERR=6 then
+  79  3782 [107]         writeln(INVVID,
+  80  3788 [107]           'Source file not found',NORVID)
+  81  3813 [107]       else
+  82  3820 [107]         writeln(INVVID,'Copy failed',NORVID);
+  83  3847 [107]     end else begin {if successfull}
+  84  3850 [107]       setargi(FILCYC,8);
+  85  3862 [107] { export the source file }
+  86  3862 [107]       if VERBOSE then
+  87  3864 [107]         write('Exporting the source file')
+  88  3893 [107]       else
+  89  3893 [107]         write(CUP);
+  90  3899 [107]       FILDRV:=1;
+  91  3901 [107]       call(aexport);
+  92  3909 [107]       writeln('e');
+  93  3917 [107] 
+  94  3917 [107]       { delete the source file               }
+  95  3917 [107]       if VERBOSE then
+  96  3919 [107]         writeln('Deleting source file(s) on WORK');
+  97  3960 [107]       drive:=0; FILERR:=0;
+  98  3968 [107]       setargi(0,8);
+  99  3982 [107]       setargs('/Q              ', 10, 0, 0);
+ 100  4012 [107]       _runprog('DELETE:R        ',cyclus,drive);
+ 101  4044 [107]       if (FILERR<>0) or (RUNERR<>0) then  begin
+ 102  4057 [107]         ok:=false;
+ 103  4062 [107]         writeln(INVVID,
+ 104  4068 [107]            'Deleting original failed',NORVID);
+ 105  4103 [107]       end;
+ 106  4103 [107] 
+ 107  4103 [107]       { check free space on destination drive }
+ 108  4103 [107]       free:=_freedrv(0,false);
+ 109  4115 [107]       if free<20 then write(INVVID);
+ 110  4132 [107]       writeln( 'Free space on drive PSOURCE ',
+ 111  4161 [107]             free,'%',NORVID);
+ 112  4177 [107] 
+ 113  4177 [107]       { clean the destination drive                }
+ 114  4177 [107]       { setargi(0,0);                              }
+ 115  4177 [107]       { ARGTYPE[1]:=chr(0);                        }
+ 116  4177 [107]       { cyclus:=0; drive:=0; FILERR:=0; RUNERR:=0; }
+ 117  4177 [107]       { _runprog('CLEAN:R         ',cyclus,drive); }
+ 118  4177 [107]       { if (FILERR<>0) or (RUNERR<>0) then begin   }
+ 119  4177 [107]       {    ok:=false;                              }
+ 120  4177 [107]       {    writeln(INVVID,                         }
+ 121  4177 [107]       {       'Cleaning PSOURCE failed',NORVID);   }
+ 122  4177 [107]       { end;                                       }
+ 123  4177 [107] 
+ 124  4177 [107]       { pack the destination drive                 }
+ 125  4177 [107]       { writeln('Packing PSOURCE');                }
+ 126  4177 [107]       { setargi(0,0);                              }
+ 127  4177 [107]       { ARGTYPE[1]:=chr(0);                        }
+ 128  4177 [107]       { cyclus:=0; drive:=0; FILERR:=0;            }
+ 129  4177 [107]       { _runprog('PACK:R          ',cyclus,drive); }
+ 130  4177 [107]       { if (FILERR<>0) or (RUNERR<>0) then         }
+ 131  4177 [107]       {  ok:=false;                                }
+ 132  4177 [107]     end;
+ 133  4177 [107] 
+ 134  4177 [107]     { make sure that PASCAL is on drive 0 }
+ 135  4177 [107]     if VERBOSE then
+ 136  4179 [107]       writeln('Putting disk PASCAL in drive 0');
+ 137  4219 [107]     cyclus:=0; drive:=0;
+ 138  4227 [107]     _asetfile('PASCAL          ',cyclus,drive,' ');
+ 139  4265 [107]     call(afloppy);
+ 140  4269 [107]     if (FILERR<>0) then ok:=false;
+ 141  4280 [107]   end;
+ 142  4284 [107]   if not ok then begin
+ 143  4289 [107]     writeln(INVVID,'Putsource failed',NORVID);
+ 144  4321 [107]     FILERR:=0; RUNERR:=0;
+ 145  4329 [107]   end
+ 146  4333 [107] end.
+ 147  4333 [107] 
+Code length:           4332
+Compiler stack size:   92/400
+Ident stack size:      111/350

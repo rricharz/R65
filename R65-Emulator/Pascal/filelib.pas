@@ -111,7 +111,7 @@ const
   aprepdo  = $f4a7;
   aenddo   = $f625;
   agetentx = $f63a;
-  DSECTORS = 2560;
+  DSECTORS = 4096;
   INVVID   = chr($0e);
   NORVID   = chr($0b);
   DEND     = chr(0); { directory end mark }
