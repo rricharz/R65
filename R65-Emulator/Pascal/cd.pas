@@ -20,6 +20,10 @@ begin {main}
 
   debug('Setting disk 1 to ', arg0);
   _change_disk(arg0, 1);
+  if FILERR<>0 then begin
+    writeln(INVVID,'Unknown disk',NORVID);
+    _change_disk('WORK',1);
+  end;
 
   _release(arg0);
 end.

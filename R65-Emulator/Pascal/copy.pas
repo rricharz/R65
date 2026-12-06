@@ -1,45 +1,44 @@
-{ *************************************** }
-{ *                                     * }
-{ * COPY filename, source, destination) * }
-{ *                                     * }
-{ *************************************** }
+{ ***************************************
+  *                                     *
+  * COPY filename, source, destination) *
+  *                                     *
+  ***************************************
 
-{  2019 rricharz                        }
-{  2023 RR: Added wildcard handling     }
-{  2024-2026 RR: small improvements     }
+  2019 rricharz
+  2023 RR: Added wildcard handling
+  2024 RR: Small improvements
+  2026 RR: New version using RALIB
 
-{  COPY fixes the following problems silently:    }
-{  Old style EOF ($1F) is replaced with new ($7F) }
-{  $00 is removed                                 }
+  Usage
+    COPY filename,sdrive,ddrive
+    COPY filename,1 diskname            }
 
 {$U+}
 
 program copy;
-uses syslib, arglib, wildlib, filelib;
+uses syslib,arglib,wildlib,filelib,ralib,writelib;
 
 const MAXLINES = 13;
-      rdfile=$e815;
-      wrfile=$eb2c; {keep date}
-      sblock=$5a00;
-      eblock=TOPMEM;
 
 mem   filsa=$031a,
       filea=$031c,
       filsa1=$0331: integer;
       filtyp=$0300: char&;
 
-var name,savename: array[15] of char;
+var name,savename,nname,olddname: array[15] of char;
     ii,fcount:integer;
-    fno,ofno: file;
     cyclus,scyclus,drive,ddrive: integer;
-    default: boolean;
+    ncyclus,ndrive: integer;
+    default,dummy: boolean;
     ch,k: char;
     entry: integer;
-    last, found: boolean;
+    last, found, changed: boolean;
+    var fin,fout:file;
 
-{ **** isblockf **** }
+proc error(x:integer); forward;
 
 func isblockf(nm: array[15] of char): boolean;
+{********************************************}
 var j: integer;
 begin
   j:=0;
@@ -53,108 +52,110 @@ begin
     isblockf := true;
 end;
 
-{ **** blockload ***** }
-
-proc blockload(lowlim: integer);
-var i: integer;
+proc getdiskname(var nm1:array[15] of char;
+                                  drv: integer);
+{**********************************************}
+const aprepdo  = $f4a7;
+      agetentx = $f63a;
+      aenddo   = $f625;
+      MAXENT   = 255;
+mem   SCYFC    = $037c: integer&;
+var   i: integer;
 begin
-  _asetfile(name,cyclus,drive,' ');
-  FILFLG:=$40;
-  filsa:=lowlim;
-  filsa1:=lowlim;
-  filtyp:='B';
-  FILERR:=0;
-  FILFLG := $40;
-  call(rdfile);
-end {blockload};
+  FILDRV := drv;
+  call(aprepdo);
+  if FILERR<>0 then error(FILERR);
+  SCYFC := MAXENT;
+  call(agetentx);
+  if FILERR<>0 then error(FILERR);
+  for i:=0 to 15 do
+    nm1[i]:=FILNAM[i];
+  call(aenddo);
+end;
 
-{ **** blocksave ***** }
-
-proc blocksave(lowlim,highlim: integer);
-var i: integer;
+func change_disk(nm: array[15] of char;
+                          drv: integer):boolean;
+{**********************************************}
+const afloppy = $c827;
+var i:integer;
+    newdname: array[15] of char;
+    equal:boolean;
 begin
-  _asetfile(name,cyclus,ddrive,' ');
-  FILFLG:=$40;
-  filsa:=lowlim;
-  filea:=highlim;
-  filsa1:=lowlim;
-  filtyp:='B';
+  for i:=0 to 15 do
+    FILNM1[i]:=nm[i];
+  FILDRV:=drv;
   FILERR:=0;
-  call(wrfile);
-end {blocksave};
-
-{ ***** error ***** }
+  call(afloppy);
+  change_disk:=(FILERR=0);
+end;
 
 proc error(x:integer);
+{********************}
 begin
   writeln;
   writeln(INVVID,'COPY: file error ',
     (x shr 4),(x and 15),NORVID);
+  if fin<>NULLDEV then close(fin);
+  if fout<>NULLDEV then close(fout);
+  if changed then dummy:=change_disk(olddname,0);
+  _abort;
 end {error};
 
-func uge(a,b: integer): boolean;
+proc serror(s:cpnt);
+{******************}
 begin
-  if (a<0)<>(b<0) then
-    uge:=a<0
-  else
-    uge:=a>=b
+  writeln(INVVID,s,NORVID);
+  if fin<>NULLDEV then close(fin);
+  if fout<>NULLDEV then close(fout);
+  if changed then dummy:=change_disk(olddname,0);
+  _abort;
 end;
 
-{ **** copyfile ***** }
-
 proc copyfile;
+{************}
+var i,size,value: integer;
 begin
-  if isblockf(name) then
-    begin
-      ENDSTK:=sblock-144; {reserve memory}
-      blockload(sblock);
-      _write_label;
-      write('=');
-      if FILERR<>0 then
-        begin
-          error(FILERR);
-          ENDSTK:=TOPMEM-144; {_release memory}
-          _abort;
-        end;
-      debug(filea, TOPMEM, ENDSTK, sblock);
-      if uge(filea,TOPMEM) then begin
-        writeln('INVVID');
-        writeln('Error: File too large',NORVID);
-        ENDSTK:=TOPMEM-144;
-        _abort;
-      end;
-      cyclus:=FILCYC;
-      FILDRV:=ddrive;
-      blocksave(sblock,filea);
-      if FILERR<>0 then
-          error(FILERR);
-      ENDSTK:=TOPMEM-144; {_release memory}
-      writeln;
-    end
 
-  else
-    begin
-      _asetfile(name,cyclus,drive,' ');
-      openr(fno);
-      _write_label;
-      writeln('=');
-      FILCY1:=FILCYC;
-      FILDRV:=ddrive;
-      openw(ofno);
-      { write('.'); }
-      repeat
-        read(@fno,ch);
-{chr(31) for compatibility with old files; and fix it}
-        if (ch<>chr(31)) and (ch<>chr(0)) then
-          write(@ofno,ch);
-        until (ch=EOF) or (ch=chr(31));
-      write(@ofno,EOF);
-      close(ofno);
-      close(fno);
+  if isblockf(name) then begin
+    fin :=_attach(name,cyclus,drive,
+                FREAD+FSILENT,0,0,'R');
+    size:=_getsize;
+    cyclus:=FILCYC;
+    _write_label;
+    writeln('=');
+
+    fout:=_attach(name,cyclus,ddrive,
+                    FNEW+FSILENT,size,0,'R');
+
+    for i:=0 to size - 1 do begin
+      getbyte(fin,i,value);
+      if FILERR<>0 then serror('READ error');
+      putbyte(fout,i,value);
+      if FILERR<>0 then serror('WRITE error');
     end;
+
+  end else begin
+    _asetfile(name,cyclus,drive,' ');
+   openr(fin);
+    _write_label;
+   writeln('=');
+   FILCY1:=FILCYC;
+   FILDRV:=ddrive;
+   openw(fout);
+   repeat
+     read(@fin,ch);
+     if (ch<>chr(31)) and (ch<>chr(0)) then
+       write(@fout,ch);
+   until (ch=EOF) or (ch=chr(31));
+   write(@fout,EOF);
+  end;
+
+  if fin<>NULLDEV then close(fin);
+  if fout<>NULLDEV then close(fout);
 end;
 
 func haswildcard(nm1:array[15] of char): boolean;
+{***********************************************}
 var kk:integer;
 begin
   haswildcard:=false;
@@ -166,37 +167,45 @@ end;
 { **** main **** }
 
 begin
+  changed:=false;
+  fin:=NULLDEV;
+  fout:=NULLDEV;
   cyclus:=0;
+  drive:=255;
   _agetstring(name,default,cyclus,drive);
   scyclus:=cyclus;
-  if (drive<0) or (drive>1) then
-    begin
-      writeln(INVVID,
-        'Specify source drive (0 or 1)',NORVID);
-      _abort;
-    end;
 
-  _agetval(ddrive,default); {destination drive}
-  if default then
-    begin
-      writeln(INVVID,
-        'Specify destination drive (0 or 1)');
-      writeln('Usage: copy name',
-        '[,source_drive] dest_drive',NORVID);
-      _abort;
-    end;
-  if (ddrive<0) or (ddrive>1) then
-    begin
-      writeln(INVVID,
-        'Destination drive must be 0 or 1',NORVID);
-      _abort;
-    end;
-  if drive=ddrive then
-    begin
-      writeln(INVVID,'Source and destination',
-       ' drives must be different',NORVID);
-      _abort;
-    end;
+  if (drive<0) or (drive>1) then
+    serror('Specify source drive (0 or 1)');
+
+  if (ARGTYPE[_carg]='i') or
+              (ARGTYPE[_carg]=chr(0)) then begin
+
+    _agetval(ddrive,default); {destination drive}
+    if default then
+      serror('Specify destination drive (0 or 1)');
+    if (ddrive<0) or (ddrive>1) then
+      serror('Destination drive must be 0 or 1');
+    if drive=ddrive then
+      serror(
+  'Source and destination drives must be different');
+
+  end else begin
+
+    if ARGTYPE[_carg]<>'s' then
+      serror('Specify destination drive (0 or 1)');
+    ncyclus:=0;
+    ndrive:=0;
+    _agetstring(nname,default,ncyclus,ndrive);
+    if drive<>1 then
+      serror('Source drive must be 1');
+    getdiskname(olddname,0);
+    changed:=true;
+    if change_disk(nname,0)=false then
+      serror('Specified disk unknown');
+    ddrive:=0;
+
+  end;
 
   if haswildcard(name) then begin
     fcount:=0; last:=false; entry:= 0;
@@ -220,5 +229,7 @@ begin
       else writeln(fcount, ' files copied');
   end else
     copyfile;
+
+  if changed then dummy:=change_disk(olddname,0);
 end.
 

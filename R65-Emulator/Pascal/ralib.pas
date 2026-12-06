@@ -46,6 +46,7 @@ begin
   maxsize:=1+((size-1) div 256);
   filsa:=start; FILSTP:=subtype;
   openb(f);
+  writeln;
   _attach:=f;
 end;
 

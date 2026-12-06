@@ -1,227 +1,238 @@
-   1     4 { *************************************** }
-   2     4 [  0] { *                                     * }
-   3     4 [  0] { * COPY filename, source, destination) * }
-   4     4 [  0] { *                                     * }
-   5     4 [  0] { *************************************** }
+   1     4 { ***************************************
+   2     4 [  0]   *                                     *
+   3     4 [  0]   * COPY filename, source, destination) *
+   4     4 [  0]   *                                     *
+   5     4 [  0]   ***************************************
    6     4 [  0] 
-   7     4 [  0] {  2019 rricharz                        }
-   8     4 [  0] {  2023 RR: Added wildcard handling     }
-   9     4 [  0] {  2024-2026 RR: small improvements     }
-  10     4 [  0] 
-  11     4 [  0] {  COPY fixes the following problems silently:    }
-  12     4 [  0] {  Old style EOF ($1F) is replaced with new ($7F) }
-  13     4 [  0] {  $00 is removed                                 }
-  14     4 [  0] 
-  15     4 [  0] {$U+}
-  16     4 [  0] 
-  17     4 [  0] program copy;
-  18     4 [  0] uses syslib, arglib, wildlib, filelib;
-  19  2719 [ 86] 
-  20  2719 [ 86] const MAXLINES = 13;
-  21  2722 [ 87]       rdfile=$e815;
-  22  2722 [ 88]       wrfile=$eb2c; {keep date}
-  23  2722 [ 89]       sblock=$5a00;
-  24  2722 [ 90]       eblock=TOPMEM;
-  25  2722 [ 91] 
-  26  2722 [ 91] mem   filsa=$031a,
-  27  2722 [ 92]       filea=$031c,
-  28  2722 [ 93]       filsa1=$0331: integer;
-  29  2722 [ 94]       filtyp=$0300: char&;
-  30  2722 [ 95] 
-  31  2722 [ 95] var name,savename: array[15] of char;
-  32  2722 [ 97]     ii,fcount:integer;
-  33  2722 [ 99]     fno,ofno: file;
-  34  2722 [101]     cyclus,scyclus,drive,ddrive: integer;
-  35  2722 [105]     default: boolean;
-  36  2722 [106]     ch,k: char;
-  37  2722 [108]     entry: integer;
-  38  2722 [109]     last, found: boolean;
-  39  2722 [111] 
-  40  2722 [111] { **** isblockf **** }
-  41  2722 [111] 
-  42  2722 [111] func isblockf(nm: array[15] of char): boolean;
-  43  2722 [114] var j: integer;
-  44  2725 [115] begin
-  45  2725 [115]   j:=0;
-  46  2729 [115]   while (nm[j]<>':') and (j<14) do j:=j+1;
-  47  2761 [115]   if nm[j]=':' then
-  48  2779 [115]     begin
-  49  2780 [115]       if nm[j+1]='R' then isblockf:=true
-  50  2800 [115]       else isblockf:=false
-  51  2809 [115]     end
-  52  2811 [115]   else
-  53  2815 [115]     isblockf := true;
-  54  2820 [115] end;
-  55  2824 [115] 
-  56  2825 [113] { **** blockload ***** }
-  57  2825 [113] 
-  58  2825 [113] proc blockload(lowlim: integer);
-  59  2825 [115] var i: integer;
-  60  2828 [116] begin
-  61  2828 [116]   _asetfile(name,cyclus,drive,' ');
-  62  2852 [116]   FILFLG:=$40;
-  63  2854 [116]   filsa:=lowlim;
-  64  2858 [116]   filsa1:=lowlim;
-  65  2866 [116]   filtyp:='B';
-  66  2876 [116]   FILERR:=0;
-  67  2883 [116]   FILFLG := $40;
-  68  2889 [116]   call(rdfile);
-  69  2897 [116] end {blockload};
-  70  2897 [116] 
-  71  2898 [114] { **** blocksave ***** }
-  72  2898 [114] 
-  73  2898 [114] proc blocksave(lowlim,highlim: integer);
-  74  2898 [117] var i: integer;
-  75  2901 [118] begin
-  76  2901 [118]   _asetfile(name,cyclus,ddrive,' ');
-  77  2925 [118]   FILFLG:=$40;
-  78  2927 [118]   filsa:=lowlim;
-  79  2931 [118]   filea:=highlim;
-  80  2939 [118]   filsa1:=lowlim;
-  81  2947 [118]   filtyp:='B';
-  82  2957 [118]   FILERR:=0;
-  83  2964 [118]   call(wrfile);
-  84  2972 [118] end {blocksave};
-  85  2972 [118] 
-  86  2973 [115] { ***** error ***** }
-  87  2973 [115] 
-  88  2973 [115] proc error(x:integer);
-  89  2973 [117] begin
-  90  2973 [117]   writeln;
-  91  2978 [117]   writeln(INVVID,'COPY: file error ',
-  92  3005 [117]     (x shr 4),(x and 15),NORVID);
-  93  3030 [117] end {error};
-  94  3030 [117] 
-  95  3031 [116] func uge(a,b: integer): boolean;
-  96  3031 [120] begin
-  97  3031 [120]   if (a<0)<>(b<0) then
-  98  3050 [120]     uge:=a<0
-  99  3058 [120]   else
- 100  3060 [120]     uge:=a>=b
- 101  3072 [120] end;
- 102  3081 [120] 
- 103  3082 [118] { **** copyfile ***** }
- 104  3082 [118] 
- 105  3082 [118] proc copyfile;
- 106  3082 [119] begin
- 107  3082 [119]   if isblockf(name) then
- 108  3101 [119]     begin
- 109  3101 [119]       ENDSTK:=sblock-144; {reserve memory}
- 110  3113 [119]       blockload(sblock);
- 111  3122 [119]       _write_label;
- 112  3126 [119]       write('=');
- 113  3128 [119]       if FILERR<>0 then
- 114  3133 [119]         begin
- 115  3134 [119]           error(FILERR);
- 116  3146 [119]           ENDSTK:=TOPMEM-144; {_release memory}
- 117  3155 [119]           _abort;
- 118  3159 [119]         end;
- 119  3159 [119]       debug(filea, TOPMEM, ENDSTK, sblock);
- 120  3159 [119]       if uge(filea,TOPMEM) then begin
- 121  3174 [119]         writeln('INVVID');
- 122  3190 [119]         writeln('Error: File too large',NORVID);
- 123  3221 [119]         ENDSTK:=TOPMEM-144;
- 124  3226 [119]         _abort;
- 125  3234 [119]       end;
- 126  3234 [119]       cyclus:=FILCYC;
- 127  3238 [119]       FILDRV:=ddrive;
- 128  3242 [119]       blocksave(sblock,filea);
- 129  3263 [119]       if FILERR<>0 then
- 130  3268 [119]           error(FILERR);
- 131  3281 [119]       ENDSTK:=TOPMEM-144; {_release memory}
- 132  3290 [119]       writeln;
- 133  3290 [119]     end
- 134  3296 [119] 
- 135  3296 [119]   else
- 136  3296 [119]     begin
- 137  3299 [119]       _asetfile(name,cyclus,drive,' ');
- 138  3321 [119]       openr(fno);
- 139  3327 [119]       _write_label;
- 140  3331 [119]       writeln('=');
- 141  3339 [119]       FILCY1:=FILCYC;
- 142  3343 [119]       FILDRV:=ddrive;
- 143  3348 [119]       openw(ofno);
- 144  3362 [119]       { write('.'); }
- 145  3362 [119]       repeat
- 146  3362 [119]         read(@fno,ch);
- 147  3372 [119] {chr(31) for compatibility with old files; and fix it}
- 148  3373 [119]         if (ch<>chr(31)) and (ch<>chr(0)) then
- 149  3389 [119]           write(@ofno,ch);
- 150  3404 [119]         until (ch=EOF) or (ch=chr(31));
- 151  3419 [119]       write(@ofno,EOF);
- 152  3432 [119]       close(ofno);
- 153  3438 [119]       close(fno);
- 154  3444 [119]     end;
- 155  3444 [119] end;
- 156  3444 [119] 
- 157  3445 [119] func haswildcard(nm1:array[15] of char): boolean;
- 158  3445 [122] var kk:integer;
- 159  3448 [123] begin
- 160  3448 [123]   haswildcard:=false;
- 161  3452 [123]   for kk:=0 to 15 do
- 162  3464 [123]     if (nm1[kk]='*') or (nm1[kk]='?') then
- 163  3495 [123]       haswildcard:=true;
- 164  3501 [123] end;
- 165  3519 [123] 
- 166  3520 [121] { **** main **** }
- 167  3520 [121] 
- 168  3520 [121] begin
- 169  3520 [121]   cyclus:=0;
- 170  3524 [121]   _agetstring(name,default,cyclus,drive);
- 171  3568 [121]   scyclus:=cyclus;
- 172  3568 [121]   if (drive<0) or (drive>1) then
- 173  3590 [121]     begin
- 174  3591 [121]       writeln(INVVID,
- 175  3596 [121]         'Specify source drive (0 or 1)',NORVID);
- 176  3636 [121]       _abort;
- 177  3640 [121]     end;
- 178  3640 [121] 
- 179  3640 [121]   _agetval(ddrive,default); {destination drive}
- 180  3660 [121]   if default then
- 181  3660 [121]     begin
- 182  3664 [121]       writeln(INVVID,
- 183  3669 [121]         'Specify destination drive (0 or 1)');
- 184  3711 [121]       writeln('Usage: copy name',
- 185  3728 [121]         '[,source_drive] dest_drive',NORVID);
- 186  3764 [121]       _abort;
- 187  3768 [121]     end;
- 188  3768 [121]   if (ddrive<0) or (ddrive>1) then
- 189  3782 [121]     begin
- 190  3783 [121]       writeln(INVVID,
- 191  3788 [121]         'Destination drive must be 0 or 1',NORVID);
- 192  3831 [121]       _abort;
- 193  3835 [121]     end;
- 194  3835 [121]   if drive=ddrive then
- 195  3839 [121]     begin
- 196  3844 [121]       writeln(INVVID,'Source and destination',
- 197  3873 [121]        ' drives must be different',NORVID);
- 198  3908 [121]       _abort;
- 199  3912 [121]     end;
- 200  3912 [121] 
- 201  3912 [121]   if haswildcard(name) then begin
- 202  3926 [121]     fcount:=0; last:=false; entry:= 0;
- 203  3943 [121]     while (entry<NUMENTRIES) and not last do begin
- 204  3963 [121]       cyclus:=scyclus;
- 205  3963 [121]       _findentry(name,drive,entry,found,last);
- 206  4017 [121]       if found and (not last) and
- 207  4026 [121]         ((scyclus=0) or (scyclus=FILCYC)) then begin
- 208  4045 [121]         for ii:=0 to 15 do begin
- 209  4065 [121]           savename[ii]:=name[ii];
- 210  4073 [121]           name[ii]:=FILNAM[ii];
- 211  4092 [121]         end;
- 212  4098 [121]         cyclus:=FILCYC;
- 213  4116 [121]         copyfile;
- 214  4124 [121]         fcount:=fcount+1;
- 215  4130 [121]         for ii:=0 to 15 do
- 216  4143 [121]           name[ii]:=savename[ii];
- 217  4160 [121]       end;
- 218  4182 [121]     end;
- 219  4182 [121]       if fcount=0 then writeln('No files copied')
- 220  4211 [121]       else writeln(fcount, ' files copied');
- 221  4245 [121]   end else
- 222  4245 [121]     copyfile;
- 223  4252 [121] end.
- 224  4252 [121] 
-Code length:           4251
-Compiler stack size:   89/400
-Ident stack size:      123/350
+   7     4 [  0]   2019 rricharz
+   8     4 [  0]   2023 RR: Added wildcard handling
+   9     4 [  0]   2024 RR: Small improvements
+  10     4 [  0]   2026 RR: New version using RALIB
+  11     4 [  0] 
+  12     4 [  0]   Usage
+  13     4 [  0]     COPY filename,sdrive,ddrive
+  14     4 [  0]     COPY filename,1 diskname            }
+  15     4 [  0] 
+  16     4 [  0] {$U+}
+  17     4 [  0] 
+  18     4 [  0] program copy;
+  19     4 [  0] uses syslib,arglib,wildlib,filelib,ralib,writelib;
+  20  5570 [115] 
+  21  5570 [115] const MAXLINES = 13;
+  22  5573 [116] 
+  23  5573 [116] mem   filsa=$031a,
+  24  5573 [117]       filea=$031c,
+  25  5573 [118]       filsa1=$0331: integer;
+  26  5573 [119]       filtyp=$0300: char&;
+  27  5573 [120] 
+  28  5573 [120] var name,savename,nname,olddname: array[15] of char;
+  29  5573 [124]     ii,fcount:integer;
+  30  5573 [126]     cyclus,scyclus,drive,ddrive: integer;
+  31  5573 [130]     ncyclus,ndrive: integer;
+  32  5573 [132]     default,dummy: boolean;
+  33  5573 [134]     ch,k: char;
+  34  5573 [136]     entry: integer;
+  35  5573 [137]     last, found, changed: boolean;
+  36  5573 [140]     var fin,fout:file;
+  37  5573 [142] 
+  38  5573 [142] proc error(x:integer); forward;
+  39  5576 [144] 
+  40  5576 [143] func isblockf(nm: array[15] of char): boolean;
+  41  5576 [146] {********************************************}
+  42  5576 [146] var j: integer;
+  43  5579 [147] begin
+  44  5579 [147]   j:=0;
+  45  5583 [147]   while (nm[j]<>':') and (j<14) do j:=j+1;
+  46  5615 [147]   if nm[j]=':' then
+  47  5633 [147]     begin
+  48  5634 [147]       if nm[j+1]='R' then isblockf:=true
+  49  5654 [147]       else isblockf:=false
+  50  5663 [147]     end
+  51  5665 [147]   else
+  52  5669 [147]     isblockf := true;
+  53  5674 [147] end;
+  54  5678 [147] 
+  55  5679 [145] proc getdiskname(var nm1:array[15] of char;
+  56  5679 [147]                                   drv: integer);
+  57  5679 [148] {**********************************************}
+  58  5679 [148] const aprepdo  = $f4a7;
+  59  5682 [149]       agetentx = $f63a;
+  60  5682 [150]       aenddo   = $f625;
+  61  5682 [151]       MAXENT   = 255;
+  62  5682 [152] mem   SCYFC    = $037c: integer&;
+  63  5682 [153] var   i: integer;
+  64  5682 [154] begin
+  65  5682 [154]   FILDRV := drv;
+  66  5684 [154]   call(aprepdo);
+  67  5696 [154]   if FILERR<>0 then error(FILERR);
+  68  5714 [154]   SCYFC := MAXENT;
+  69  5716 [154]   call(agetentx);
+  70  5725 [154]   if FILERR<>0 then error(FILERR);
+  71  5743 [154]   for i:=0 to 15 do
+  72  5751 [154]     nm1[i]:=FILNAM[i];
+  73  5771 [154]   call(aenddo);
+  74  5795 [154] end;
+  75  5795 [154] 
+  76  5796 [146] func change_disk(nm: array[15] of char;
+  77  5796 [149]                           drv: integer):boolean;
+  78  5796 [150] {**********************************************}
+  79  5796 [150] const afloppy = $c827;
+  80  5799 [151] var i:integer;
+  81  5799 [152]     newdname: array[15] of char;
+  82  5799 [153]     equal:boolean;
+  83  5799 [154] begin
+  84  5799 [154]   for i:=0 to 15 do
+  85  5809 [154]     FILNM1[i]:=nm[i];
+  86  5826 [154]   FILDRV:=drv;
+  87  5851 [154]   FILERR:=0;
+  88  5861 [154]   call(afloppy);
+  89  5869 [154]   change_disk:=(FILERR=0);
+  90  5875 [154] end;
+  91  5879 [154] 
+  92  5880 [148] proc error(x:integer);
+  93  5880 [149] {********************}
+  94  5880 [149] begin
+  95  5880 [149]   writeln;
+  96  5885 [149]   writeln(INVVID,'COPY: file error ',
+  97  5912 [149]     (x shr 4),(x and 15),NORVID);
+  98  5937 [149]   if fin<>NULLDEV then close(fin);
+  99  5953 [149]   if fout<>NULLDEV then close(fout);
+ 100  5969 [149]   if changed then dummy:=change_disk(olddname,0);
+ 101  5992 [149]   _abort;
+ 102  6000 [149] end {error};
+ 103  6000 [149] 
+ 104  6001 [148] proc serror(s:cpnt);
+ 105  6001 [150] {******************}
+ 106  6001 [150] begin
+ 107  6001 [150]   writeln(INVVID,s,NORVID);
+ 108  6023 [150]   if fin<>NULLDEV then close(fin);
+ 109  6039 [150]   if fout<>NULLDEV then close(fout);
+ 110  6055 [150]   if changed then dummy:=change_disk(olddname,0);
+ 111  6078 [150]   _abort;
+ 112  6086 [150] end;
+ 113  6086 [150] 
+ 114  6087 [149] proc copyfile;
+ 115  6087 [150] {************}
+ 116  6087 [150] var i,size,value: integer;
+ 117  6090 [153] begin
+ 118  6090 [153] 
+ 119  6090 [153]   if isblockf(name) then begin
+ 120  6106 [153]     fin :=_attach(name,cyclus,drive,
+ 121  6121 [153]                 FREAD+FSILENT,0,0,'R');
+ 122  6142 [153]     size:=_getsize;
+ 123  6152 [153]     cyclus:=FILCYC;
+ 124  6160 [153]     _write_label;
+ 125  6168 [153]     writeln('=');
+ 126  6176 [153] 
+ 127  6176 [153]     fout:=_attach(name,cyclus,ddrive,
+ 128  6188 [153]                     FNEW+FSILENT,size,0,'R');
+ 129  6211 [153] 
+ 130  6215 [153]     for i:=0 to size - 1 do begin
+ 131  6237 [153]       getbyte(fin,i,value);
+ 132  6251 [153]       if FILERR<>0 then serror('READ error');
+ 133  6279 [153]       putbyte(fout,i,value);
+ 134  6293 [153]       if FILERR<>0 then serror('WRITE error');
+ 135  6322 [153]     end;
+ 136  6322 [153] 
+ 137  6336 [153]   end else begin
+ 138  6339 [153]     _asetfile(name,cyclus,drive,' ');
+ 139  6361 [153]    openr(fin);
+ 140  6367 [153]     _write_label;
+ 141  6371 [153]    writeln('=');
+ 142  6379 [153]    FILCY1:=FILCYC;
+ 143  6383 [153]    FILDRV:=ddrive;
+ 144  6388 [153]    openw(fout);
+ 145  6402 [153]    repeat
+ 146  6402 [153]      read(@fin,ch);
+ 147  6412 [153]      if (ch<>chr(31)) and (ch<>chr(0)) then
+ 148  6429 [153]        write(@fout,ch);
+ 149  6444 [153]    until (ch=EOF) or (ch=chr(31));
+ 150  6459 [153]    write(@fout,EOF);
+ 151  6472 [153]   end;
+ 152  6472 [153] 
+ 153  6472 [153]   if fin<>NULLDEV then close(fin);
+ 154  6488 [153]   if fout<>NULLDEV then close(fout);
+ 155  6504 [153] end;
+ 156  6504 [153] 
+ 157  6505 [150] func haswildcard(nm1:array[15] of char): boolean;
+ 158  6505 [153] {***********************************************}
+ 159  6505 [153] var kk:integer;
+ 160  6508 [154] begin
+ 161  6508 [154]   haswildcard:=false;
+ 162  6512 [154]   for kk:=0 to 15 do
+ 163  6524 [154]     if (nm1[kk]='*') or (nm1[kk]='?') then
+ 164  6555 [154]       haswildcard:=true;
+ 165  6561 [154] end;
+ 166  6579 [154] 
+ 167  6580 [152] { **** main **** }
+ 168  6580 [152] 
+ 169  6580 [152] begin
+ 170  6580 [152]   changed:=false;
+ 171  6585 [152]   fin:=NULLDEV;
+ 172  6591 [152]   fout:=NULLDEV;
+ 173  6597 [152]   cyclus:=0;
+ 174  6603 [152]   drive:=255;
+ 175  6609 [152]   _agetstring(name,default,cyclus,drive);
+ 176  6653 [152]   scyclus:=cyclus;
+ 177  6653 [152] 
+ 178  6661 [152]   if (drive<0) or (drive>1) then
+ 179  6675 [152]     serror('Specify source drive (0 or 1)');
+ 180  6717 [152] 
+ 181  6717 [152]   if (ARGTYPE[_carg]='i') or
+ 182  6728 [152]               (ARGTYPE[_carg]=chr(0)) then begin
+ 183  6741 [152] 
+ 184  6744 [152]     _agetval(ddrive,default); {destination drive}
+ 185  6764 [152]     if default then
+ 186  6764 [152]       serror('Specify destination drive (0 or 1)');
+ 187  6814 [152]     if (ddrive<0) or (ddrive>1) then
+ 188  6828 [152]       serror('Destination drive must be 0 or 1');
+ 189  6873 [152]     if drive=ddrive then
+ 190  6877 [152]       serror(
+ 191  6885 [152]   'Source and destination drives must be different');
+ 192  6941 [152] 
+ 193  6941 [152]   end else begin
+ 194  6944 [152] 
+ 195  6944 [152]     if ARGTYPE[_carg]<>'s' then
+ 196  6954 [152]       serror('Specify destination drive (0 or 1)');
+ 197  7001 [152]     ncyclus:=0;
+ 198  7003 [152]     ndrive:=0;
+ 199  7009 [152]     _agetstring(nname,default,ncyclus,ndrive);
+ 200  7053 [152]     if drive<>1 then
+ 201  7059 [152]       serror('Source drive must be 1');
+ 202  7094 [152]     getdiskname(olddname,0);
+ 203  7114 [152]     changed:=true;
+ 204  7116 [152]     if change_disk(nname,0)=false then
+ 205  7138 [152]       serror('Specified disk unknown');
+ 206  7173 [152]     ddrive:=0;
+ 207  7175 [152] 
+ 208  7179 [152]   end;
+ 209  7179 [152] 
+ 210  7179 [152]   if haswildcard(name) then begin
+ 211  7193 [152]     fcount:=0; last:=false; entry:= 0;
+ 212  7210 [152]     while (entry<NUMENTRIES) and not last do begin
+ 213  7230 [152]       cyclus:=scyclus;
+ 214  7230 [152]       _findentry(name,drive,entry,found,last);
+ 215  7284 [152]       if found and (not last) and
+ 216  7293 [152]         ((scyclus=0) or (scyclus=FILCYC)) then begin
+ 217  7312 [152]         for ii:=0 to 15 do begin
+ 218  7332 [152]           savename[ii]:=name[ii];
+ 219  7340 [152]           name[ii]:=FILNAM[ii];
+ 220  7359 [152]         end;
+ 221  7365 [152]         cyclus:=FILCYC;
+ 222  7383 [152]         copyfile;
+ 223  7391 [152]         fcount:=fcount+1;
+ 224  7397 [152]         for ii:=0 to 15 do
+ 225  7410 [152]           name[ii]:=savename[ii];
+ 226  7427 [152]       end;
+ 227  7449 [152]     end;
+ 228  7449 [152]       if fcount=0 then writeln('No files copied')
+ 229  7478 [152]       else writeln(fcount, ' files copied');
+ 230  7512 [152]   end else
+ 231  7512 [152]     copyfile;
+ 232  7519 [152] 
+ 233  7519 [152]   if changed then dummy:=change_disk(olddname,0);
+ 234  7542 [152] end.
+ 235  7546 [152] 
+Code length:           7545
+Compiler stack size:   150/400
+Ident stack size:      154/350
