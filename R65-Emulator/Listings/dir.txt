@@ -20,285 +20,314 @@
   20     4 [  0] displays the directory.
   21     4 [  0] 
   22     4 [  0] option /S sorts the directory
-  23     4 [  0]        /F full directory date
-  24     4 [  0]        /D include deleted files
-  25     4 [  0] 
-  26     4 [  0] Usage:
-  27     4 [  0]   DIR drive [/options]
-  28     4 [  0]      where drive is the drive number 1 (default) or 0
-  29     4 [  0]   DIR diskname [/options]
-  30     4 [  0]      where disknamename is the name of a floppy disk
-  31     4 [  0] 
-  32     4 [  0] The directory table has 256 entries of 32 bytes
-  33     4 [  0] The disk name is stored in the last entry (255)
-  34     4 [  0] The last currently used entry has filtyp=TEND
-  35     4 [  0] }
-  36     4 [  0] 
-  37     4 [  0] {$U+}
-  38     4 [  0] 
-  39     4 [  0] program dir;
-  40     4 [  0] uses syslib,arglib,filelib,strlib,striolib,writelib;
-  41  6671 [130] 
-  42  6671 [130] const aprepdo =$f4a7;
-  43  6674 [131]       agetentx=$f63a;
-  44  6674 [132]       aenddo  =$f625;
-  45  6674 [133] 
-  46  6674 [133]       TSECTORS = 4096;   { size of disk in pages }
-  47  6674 [134]       MAXENT   = 255;    { max number of entries }
-  48  6674 [135]       TEND     = chr(0); { end mark of table }
-  49  6674 [136] 
-  50  6674 [136] mem   filtyp  = $0300: char&;
-  51  6674 [137]       filcyc  = $0311: integer&;
-  52  6674 [138]       filloc  = $0313: integer;
-  53  6674 [139]       filsiz  = $0315: integer;
-  54  6674 [140]       fildat  = $0317: array[2] of integer&;
-  55  6674 [141]       filsa   = $031a: integer;
-  56  6674 [142]       filea   = $031c: integer;
-  57  6674 [143]       fillnk  = $031e: integer;
-  58  6674 [144]       scyfc   = $037c: integer&;
-  59  6674 [145] 
-  60  6674 [145] var default, name_given,
-  61  6674 [147]     show_deleted, entry_deleted,
-  62  6674 [149]     sortit, full:             boolean;
-  63  6674 [151]     drive, index, i, l, ti:   integer;
-  64  6674 [156]     maxlen, nument, col:      integer;
-  65  6674 [159]     ncol, row, nspaces:       integer;
-  66  6674 [162]     sfree,sdel, lines:        integer;
-  67  6674 [165]     day, month, year:         integer;
-  68  6674 [168]     ffree, fdel:              real;
-  69  6674 [170]     s:                        cpnt;
-  70  6674 [171]     entry:                    array[MAXENT] of cpnt;
-  71  6674 [172]     cfloppy, newname:         cpnt;
-  72  6674 [174] 
-  73  6674 [174] func hex(d:integer):char;
-  74  6674 [177] {***********************}
-  75  6674 [177] { convert hex digit to hex char }
-  76  6674 [177] begin
-  77  6674 [177]   if (d>=0) and (d<10) then
-  78  6693 [177]     hex:=chr(d+ord('0'))
-  79  6703 [177]   else if (d>=10) and (d<16) then
-  80  6726 [177]     hex:=chr(d+ord('A')-10)
-  81  6739 [177]   else hex:='?';
-  82  6750 [177] end;
-  83  6754 [177] 
-  84  6755 [176] proc checkfilerr;
-  85  6755 [177] {***************}
-  86  6755 [177] begin
-  87  6755 [177]   if FILERR<>0 then begin
-  88  6766 [177]     if name_given then
-  89  6769 [177]       _change_disk(cfloppy,1);
-  90  6788 [177]     writeln(INVVID,'Cannot read directory',NORVID);
-  91  6822 [177]     _abort;
-  92  6826 [177]   end;
-  93  6826 [177] end;
-  94  6826 [177] 
-  95  6827 [177] func smaller(pnt1,pnt2:cpnt):boolean;
-  96  6827 [181] {***********************************}
-  97  6827 [181] var k:integer;
-  98  6830 [182] begin
-  99  6830 [182]   k:=0;
- 100  6834 [182]   while (pnt1[k]=pnt2[k]) and (pnt1[k]<>ENDMARK) do
- 101  6872 [182]     k:=k+1;
- 102  6882 [182]   smaller:=(pnt2[k]<pnt1[k]);
- 103  6911 [182] end;
- 104  6915 [182] 
- 105  6916 [179] proc sort;
- 106  6916 [180] {********}
- 107  6916 [180] var ii,j:integer;
- 108  6919 [182]     savepnt:cpnt;
- 109  6919 [183] begin
- 110  6919 [183]   for ii:=0 to nument-1 do
- 111  6933 [183]      for j:=nument-1 downto ii do
- 112  6954 [183]        if smaller(entry[j],entry[j+1]) then begin
- 113  6994 [183]           savepnt:=entry[j];
- 114  7001 [183]           entry[j]:=entry[j+1];
- 115  7020 [183]           entry[j+1]:=savepnt;
- 116  7035 [183]        end;
- 117  7043 [183] end;
- 118  7071 [183] 
- 119  7072 [180] proc filnam_to_str(str: cpnt);
- 120  7072 [182] {****************************}
- 121  7072 [182] var j: integer;
- 122  7075 [183] begin
- 123  7075 [183]   j := 0;
- 124  7079 [183]   while (j <= NAMESIZE) and (FILNAM[j] <> ' ') do
- 125  7102 [183]   begin
- 126  7106 [183]     write(@str, FILNAM[j]);
- 127  7122 [183]     j := j + 1;
- 128  7128 [183]   end;
- 129  7133 [183] end;
- 130  7136 [183] 
- 131  7137 [181] begin {main}
- 132  7137 [181] {**********}
- 133  7137 [181]   cfloppy := _new;
- 134  7146 [181]   newname := _new;
- 135  7156 [181]   name_given := false;
- 136  7162 [181]   drive := 1;
- 137  7168 [181]   FILERR := 0;
- 138  7174 [181]   sortit := false;
- 139  7180 [181]   full := false;
- 140  7186 [181]   show_deleted := false;
- 141  7192 [181]   _carg := 0;
- 142  7198 [181] { Process arguments }
- 143  7202 [181]   if ARGTYPE[_carg]=chr(0) then begin
- 144  7214 [181]     { no argument }
- 145  7217 [181]     drive:=1;
- 146  7219 [181]   end else if ARGTYPE[_carg]='i' then begin
- 147  7237 [181]     { drive number given }
- 148  7240 [181]     name_given:=false;
- 149  7242 [181]     _agetval(drive,default);
- 150  7266 [181]     _carg:=1;
- 151  7268 [181]     if (drive<0) or (drive>1) then begin
- 152  7287 [181]       writeln(INVVID,'Drive must be 0 or 1',NORVID);
- 153  7323 [181]       _abort
- 154  7323 [181]     end
- 155  7327 [181]   end else if ARGTYPE[_carg]='s' then begin
- 156  7341 [181]     { name of disk or option }
- 157  7344 [181]     _sgetstring(newname, _carg, default);
- 158  7370 [181]     i := 15;
- 159  7372 [181]     while (newname[i] = ' ') and (i > 0) do begin
- 160  7400 [181]       newname[i] := ENDMARK;
- 161  7406 [181]       i := i - 1;
- 162  7416 [181]     end;
- 163  7421 [181]     if newname[0]<>'/' then begin
- 164  7435 [181]       name_given:=true;
- 165  7440 [181]       _carg:=10;
- 166  7446 [181]     end else _carg:=0;
- 167  7455 [181]   end;
- 168  7459 [181]   { check for options }
- 169  7459 [181]   if ARGTYPE[_carg]='s' then begin
- 170  7470 [181]     sortit  := option('S');
- 171  7483 [181]     full    := option('F');
- 172  7497 [181]     show_deleted := option('D');
- 173  7511 [181]     if not (sortit or full or show_deleted) then
- 174  7529 [181]     begin
- 175  7530 [181]       writeln('option must be /S or /F or /D');
- 176  7569 [181]       exit;
- 177  7570 [181]     end;
- 178  7570 [181]   end;
- 179  7570 [181] 
- 180  7570 [181] { read disk name (FILNAM of last directory entry) }
- 181  7570 [181]   FILDRV := drive;
- 182  7570 [181]   call(aprepdo);
- 183  7582 [181]   checkfilerr;
- 184  7586 [181]   scyfc := MAXENT;
- 185  7588 [181]   call(agetentx);
- 186  7597 [181]   checkfilerr;
- 187  7601 [181]   filnam_to_str(cfloppy);
- 188  7611 [181]   if name_given then begin
- 189  7615 [181]     _change_disk(newname, 1);
- 190  7630 [181]     if FILERR<>0 then begin
- 191  7636 [181]       writeln(INVVID,'Disk ',newname,
- 192  7648 [181]         ' does not exist', NORVID);
- 193  7678 [181]         FILERR := 0;
- 194  7680 [181]         _change_disk(cfloppy,1);
- 195  7696 [181]       _abort;
- 196  7700 [181]     end;
- 197  7700 [181]     drive:= 1;
- 198  7702 [181]     FILDRV:=drive;
- 199  7706 [181]     call(aprepdo);
- 200  7718 [181]     checkfilerr;
- 201  7722 [181]     scyfc:=MAXENT;
- 202  7724 [181]     call(agetentx);
- 203  7733 [181]     checkfilerr;
- 204  7737 [181]   end;
- 205  7737 [181] 
- 206  7737 [181] { display info at top of table }
- 207  7737 [181]   if name_given then
- 208  7737 [181]     writeln('Directory drive ',drive,': ', newname)
- 209  7769 [181]   else
- 210  7780 [181]     writeln('Directory drive ',drive,': ',cfloppy);
- 211  7819 [181] 
- 212  7819 [181] { read file table }
- 213  7819 [181]   index:=0; ti:=0; maxlen:=0;
- 214  7833 [181]   sdel:=0;
- 215  7839 [181]   repeat { for each entry in table }
- 216  7843 [181]     scyfc:=index;
- 217  7843 [181]     call(agetentx);
- 218  7856 [181]     checkfilerr;
- 219  7860 [181]     if filtyp<>chr(0) then begin { not end mark }
- 220  7871 [181]       entry_deleted := (fillnk and $80) = $80;
- 221  7880 [181]       if not(entry_deleted) or show_deleted then
- 222  7890 [181]       begin {not deleted}
- 223  7898 [181]         entry[ti] := _new;
- 224  7908 [181]         s := entry[ti];
- 225  7916 [181]         if entry_deleted then
- 226  7924 [181]           write(@s, '[')
- 227  7938 [181]         else if show_deleted then
- 228  7942 [181]           write(@s, ' ');
- 229  7957 [181]         filnam_to_str(s);
- 230  7967 [181]         write(@s, '.',
- 231  7974 [181]           hex(filcyc shr 4), hex(filcyc and 15));
- 232  8007 [181]         if full then begin
- 233  8011 [181]           day   := fildat[0]; { format: bcd}
- 234  8025 [181]           month := fildat[1];
- 235  8030 [181]           year  := fildat[2];
- 236  8041 [181]           write(@s,' ',day shr 4, day and 15);
- 237  8071 [181]           write(@s,'/',month shr 4, month and 15);
- 238  8095 [181]           write(@s,'/',year shr 4,year and 15);
- 239  8119 [181]           write(@s,((filea-filsa+1) shr 8):4);
- 240  8148 [181]         end;
- 241  8148 [181]         if entry_deleted then
- 242  8148 [181]           write(@s, ']')
- 243  8162 [181]         else if show_deleted then
- 244  8166 [181]           write(@s,' ');
- 245  8181 [181]         l := _strlen(s);
- 246  8193 [181]         if maxlen < l then maxlen := l;
- 247  8209 [181]         ti:=ti+1
- 248  8221 [181]       end else { deleted }
- 249  8231 [181]         sdel:=sdel+(filsiz shr 8);
- 250  8242 [181]     end else { end mark }
- 251  8250 [181]     sfree:=TSECTORS-filloc;
- 252  8257 [181]     index:=index+1
- 253  8266 [181]   until (index>MAXENT) or (filtyp=TEND);
- 254  8287 [181]   call(aenddo);
- 255  8295 [181]   nument:=ti-1;
- 256  8301 [181]   { fix position of filsiz in string }
- 257  8306 [181]   { now the lenght of the largest string is known}
- 258  8306 [181]   if full then begin
- 259  8310 [181]     for ti := 0 to nument do begin
- 260  8332 [181]       s := entry[ti];
- 261  8336 [181]       while _strlen(s) < maxlen do
- 262  8356 [181]         _strinsc(' ', _strlen(s) - 12, s);
- 263  8391 [181]     end;
- 264  8394 [181]   end;
- 265  8408 [181] 
- 266  8408 [181] { sort table if requested }
- 267  8408 [181]   if sortit then sort;
- 268  8419 [181] 
- 269  8419 [181] { compute number of columns and spaces between them }
- 270  8419 [181]   ncol:=48 div (maxlen+3);
- 271  8428 [181]   nspaces:=(48 div ncol)-maxlen-1;
- 272  8447 [181]   lines:=nument div ncol;
- 273  8456 [181] 
- 274  8465 [181] { display table with columns and rows }
- 275  8465 [181]   for col:=0 to lines do
- 276  8471 [181]   begin
- 277  8484 [181]     for row:=0 to ncol-1 do begin
- 278  8506 [181]       ti:=col+(lines+1)*row;
- 279  8517 [181]       s:=entry[ti];
- 280  8531 [181]       if (ti<=nument) then begin
- 281  8548 [181]         write(s);
- 282  8556 [181]         l := _strlen(s);
- 283  8568 [181]         for i := l + 1 to maxlen + nspaces do
- 284  8587 [181]           write(' ');
- 285  8603 [181]       end
- 286  8617 [181]     end;
- 287  8617 [181]     writeln
- 288  8631 [181]   end;
- 289  8637 [181] 
- 290  8651 [181] { display info at bottom of table }
- 291  8651 [181]   ffree:=conv(sfree)/conv(TSECTORS);
- 292  8659 [181]   fdel:=conv(sdel)/conv(TSECTORS);
- 293  8675 [181]   writeln('Free:', floor(100.0*ffree+0.5),
- 294  8709 [181]     '%, deleted:',floor(100.0*fdel+0.5),
- 295  8743 [181]     '%,',' entries:', index-1, '/',MAXENT);
- 296  8777 [181] 
- 297  8777 [181] { Change back to original disk }
- 298  8777 [181]   if name_given then
- 299  8777 [181]     _change_disk(cfloppy,1);
- 300  8796 [181] end.
- 301  8796 [181] 
-Code length:           8795
+  23     4 [  0]        /T sort by type and name
+  24     4 [  0]        /F full directory date
+  25     4 [  0]        /D include deleted files
+  26     4 [  0] 
+  27     4 [  0] Usage:
+  28     4 [  0]   DIR drive [/options]
+  29     4 [  0]      where drive is the drive number 1 (default) or 0
+  30     4 [  0]   DIR diskname [/options]
+  31     4 [  0]      where disknamename is the name of a floppy disk
+  32     4 [  0] 
+  33     4 [  0] The directory table has 256 entries of 32 bytes
+  34     4 [  0] The disk name is stored in the last entry (255)
+  35     4 [  0] The last currently used entry has filtyp=TEND
+  36     4 [  0] }
+  37     4 [  0] 
+  38     4 [  0] {$U+}
+  39     4 [  0] 
+  40     4 [  0] program dir;
+  41     4 [  0] uses syslib,arglib,filelib,strlib,striolib,writelib;
+  42  6671 [130] 
+  43  6671 [130] const aprepdo =$f4a7;
+  44  6674 [131]       agetentx=$f63a;
+  45  6674 [132]       aenddo  =$f625;
+  46  6674 [133] 
+  47  6674 [133]       TSECTORS = 4096;   { size of disk in pages }
+  48  6674 [134]       MAXENT   = 255;    { max number of entries }
+  49  6674 [135]       TEND     = chr(0); { end mark of table }
+  50  6674 [136] 
+  51  6674 [136] mem   filtyp  = $0300: char&;
+  52  6674 [137]       filcyc  = $0311: integer&;
+  53  6674 [138]       filloc  = $0313: integer;
+  54  6674 [139]       filsiz  = $0315: integer;
+  55  6674 [140]       fildat  = $0317: array[2] of integer&;
+  56  6674 [141]       filsa   = $031a: integer;
+  57  6674 [142]       filea   = $031c: integer;
+  58  6674 [143]       fillnk  = $031e: integer;
+  59  6674 [144]       scyfc   = $037c: integer&;
+  60  6674 [145] 
+  61  6674 [145] var default, name_given,
+  62  6674 [147]     show_deleted, entry_deleted,
+  63  6674 [149]     sortit, full, typesort:   boolean;
+  64  6674 [152]     drive, index, i, l, ti:   integer;
+  65  6674 [157]     maxlen, nument, col:      integer;
+  66  6674 [160]     ncol, row, scol:          integer;
+  67  6674 [163]     sfree,sdel, lines:        integer;
+  68  6674 [166]     day, month, year:         integer;
+  69  6674 [169]     ffree, fdel:              real;
+  70  6674 [171]     s:                        cpnt;
+  71  6674 [172]     entry:                    array[MAXENT] of cpnt;
+  72  6674 [173]     tentry:                   array[MAXENT] of char;
+  73  6674 [174]     cfloppy, newname:         cpnt;
+  74  6674 [176]     dummych:                  char;
+  75  6674 [177] 
+  76  6674 [177] func hex(d:integer):char;
+  77  6674 [180] {***********************}
+  78  6674 [180] { convert hex digit to hex char }
+  79  6674 [180] begin
+  80  6674 [180]   if (d>=0) and (d<10) then
+  81  6693 [180]     hex:=chr(d+ord('0'))
+  82  6703 [180]   else if (d>=10) and (d<16) then
+  83  6726 [180]     hex:=chr(d+ord('A')-10)
+  84  6739 [180]   else hex:='?';
+  85  6750 [180] end;
+  86  6754 [180] 
+  87  6755 [179] proc checkfilerr;
+  88  6755 [180] {***************}
+  89  6755 [180] begin
+  90  6755 [180]   if FILERR<>0 then begin
+  91  6766 [180]     if name_given then
+  92  6769 [180]       _change_disk(cfloppy,1);
+  93  6788 [180]     writeln(INVVID,'Cannot read directory',NORVID);
+  94  6822 [180]     _abort;
+  95  6826 [180]   end;
+  96  6826 [180] end;
+  97  6826 [180] 
+  98  6827 [180] func smaller(pnt1,pnt2:cpnt):boolean;
+  99  6827 [184] {***********************************}
+ 100  6827 [184] var k:integer;
+ 101  6830 [185] begin
+ 102  6830 [185]   k:=0;
+ 103  6834 [185]   while (pnt1[k]=pnt2[k]) and (pnt1[k]<>ENDMARK) do
+ 104  6872 [185]     k:=k+1;
+ 105  6882 [185]   smaller:=(pnt2[k]<pnt1[k]);
+ 106  6911 [185] end;
+ 107  6915 [185] 
+ 108  6916 [182] proc sort;
+ 109  6916 [183] {********}
+ 110  6916 [183] var ii,j:    integer;
+ 111  6919 [185]     savepnt: cpnt;
+ 112  6919 [186]     savetype: char;
+ 113  6919 [187]     swap:    boolean;
+ 114  6919 [188] begin
+ 115  6919 [188]   for ii:=0 to nument-1 do
+ 116  6933 [188]     for j:=nument-1 downto ii do begin
+ 117  6967 [188] 
+ 118  6967 [188]       if typesort and (tentry[j]<>tentry[j+1]) then
+ 119  6991 [188]         swap:=tentry[j]>tentry[j+1]
+ 120  7009 [188]       else
+ 121  7010 [188]         swap:=smaller(entry[j],entry[j+1]);
+ 122  7049 [188] 
+ 123  7053 [188]       if swap then begin
+ 124  7057 [188]         savepnt:=entry[j];
+ 125  7064 [188]         entry[j]:=entry[j+1];
+ 126  7083 [188]         entry[j+1]:=savepnt;
+ 127  7098 [188]         savetype:=tentry[j];
+ 128  7110 [188]         tentry[j]:=tentry[j+1];
+ 129  7129 [188]         tentry[j+1]:=savetype;
+ 130  7144 [188]       end;
+ 131  7152 [188]     end;
+ 132  7152 [188] end;
+ 133  7180 [188] 
+ 134  7181 [183] func filnam_to_str(str: cpnt): char;
+ 135  7181 [186] {**********************************}
+ 136  7181 [186] var j: integer;
+ 137  7184 [187] begin
+ 138  7184 [187]   j := 0;
+ 139  7188 [187]   while (j <= NAMESIZE) and (FILNAM[j] <> ' ') do
+ 140  7211 [187]   begin
+ 141  7215 [187]     write(@str, FILNAM[j]);
+ 142  7231 [187]     if j<NAMESIZE then
+ 143  7237 [187]       if FILNAM[j]= ':' then
+ 144  7252 [187]         filnam_to_str := FILNAM[j+1];
+ 145  7266 [187]     j := j + 1;
+ 146  7278 [187]   end;
+ 147  7283 [187] end;
+ 148  7286 [187] 
+ 149  7287 [185] begin {main}
+ 150  7287 [185] {**********}
+ 151  7287 [185]   cfloppy := _new;
+ 152  7296 [185]   newname := _new;
+ 153  7306 [185]   name_given := false;
+ 154  7312 [185]   drive := 1;
+ 155  7318 [185]   FILERR := 0;
+ 156  7324 [185]   sortit := false;
+ 157  7330 [185]   typesort := false;
+ 158  7336 [185]   full := false;
+ 159  7342 [185]   show_deleted := false;
+ 160  7348 [185]   _carg := 0;
+ 161  7354 [185] { Process arguments }
+ 162  7358 [185]   if ARGTYPE[_carg]=chr(0) then begin
+ 163  7370 [185]     { no argument }
+ 164  7373 [185]     drive:=1;
+ 165  7375 [185]   end else if ARGTYPE[_carg]='i' then begin
+ 166  7393 [185]     { drive number given }
+ 167  7396 [185]     name_given:=false;
+ 168  7398 [185]     _agetval(drive,default);
+ 169  7422 [185]     _carg:=1;
+ 170  7424 [185]     if (drive<0) or (drive>1) then begin
+ 171  7443 [185]       writeln(INVVID,'Drive must be 0 or 1',NORVID);
+ 172  7479 [185]       _abort
+ 173  7479 [185]     end
+ 174  7483 [185]   end else if ARGTYPE[_carg]='s' then begin
+ 175  7497 [185]     { name of disk or option }
+ 176  7500 [185]     _sgetstring(newname, _carg, default);
+ 177  7526 [185]     i := 15;
+ 178  7528 [185]     while (newname[i] = ' ') and (i > 0) do begin
+ 179  7556 [185]       newname[i] := ENDMARK;
+ 180  7562 [185]       i := i - 1;
+ 181  7572 [185]     end;
+ 182  7577 [185]     if newname[0]<>'/' then begin
+ 183  7591 [185]       name_given:=true;
+ 184  7596 [185]       _carg:=10;
+ 185  7602 [185]     end else _carg:=0;
+ 186  7611 [185]   end;
+ 187  7615 [185]   { check for options }
+ 188  7615 [185]   if ARGTYPE[_carg]='s' then begin
+ 189  7626 [185]     sortit := option('S');
+ 190  7639 [185]     full := option('F');
+ 191  7653 [185]     show_deleted := option('D');
+ 192  7667 [185]     typesort := option('T');
+ 193  7681 [185]     if not (sortit or full or
+ 194  7689 [185]             show_deleted or typesort) then
+ 195  7704 [185]     begin
+ 196  7705 [185]       writeln('option must be /S, /T, /F or /D');
+ 197  7746 [185]       exit;
+ 198  7747 [185]     end;
+ 199  7747 [185]   end;
+ 200  7747 [185]   if typesort then sortit := true;
+ 201  7756 [185] 
+ 202  7760 [185] { read disk name (FILNAM of last directory entry) }
+ 203  7760 [185]   FILDRV := drive;
+ 204  7760 [185]   call(aprepdo);
+ 205  7772 [185]   checkfilerr;
+ 206  7776 [185]   scyfc := MAXENT;
+ 207  7778 [185]   call(agetentx);
+ 208  7787 [185]   checkfilerr;
+ 209  7791 [185]   dummych := filnam_to_str(cfloppy);
+ 210  7803 [185]   if name_given then begin
+ 211  7811 [185]     _change_disk(newname, 1);
+ 212  7826 [185]     if FILERR<>0 then begin
+ 213  7832 [185]       writeln(INVVID,'Disk ',newname,
+ 214  7844 [185]         ' does not exist', NORVID);
+ 215  7874 [185]         FILERR := 0;
+ 216  7876 [185]         _change_disk(cfloppy,1);
+ 217  7892 [185]       _abort;
+ 218  7896 [185]     end;
+ 219  7896 [185]     drive:= 1;
+ 220  7898 [185]     FILDRV:=drive;
+ 221  7902 [185]     call(aprepdo);
+ 222  7914 [185]     checkfilerr;
+ 223  7918 [185]     scyfc:=MAXENT;
+ 224  7920 [185]     call(agetentx);
+ 225  7929 [185]     checkfilerr;
+ 226  7933 [185]   end;
+ 227  7933 [185] 
+ 228  7933 [185] { display info at top of table }
+ 229  7933 [185]   if name_given then
+ 230  7933 [185]     writeln('Directory drive ',drive,': ', newname)
+ 231  7965 [185]   else
+ 232  7976 [185]     writeln('Directory drive ',drive,': ',cfloppy);
+ 233  8015 [185] 
+ 234  8015 [185] { read file table }
+ 235  8015 [185]   index:=0; ti:=0; maxlen:=0;
+ 236  8029 [185]   sdel:=0;
+ 237  8035 [185]   repeat { for each entry in table }
+ 238  8039 [185]     scyfc:=index;
+ 239  8039 [185]     call(agetentx);
+ 240  8052 [185]     checkfilerr;
+ 241  8056 [185]     if filtyp<>chr(0) then begin { not end mark }
+ 242  8067 [185]       entry_deleted := (fillnk and $80) = $80;
+ 243  8076 [185]       if not(entry_deleted) or show_deleted then
+ 244  8086 [185]       begin {not deleted}
+ 245  8094 [185]         entry[ti]  := _new;
+ 246  8104 [185]         s := entry[ti];
+ 247  8112 [185]         if entry_deleted then
+ 248  8120 [185]           write(@s, '[')
+ 249  8134 [185]         else if show_deleted then
+ 250  8138 [185]           write(@s, ' ');
+ 251  8153 [185]         tentry[ti] := filnam_to_str(s);
+ 252  8169 [185]         write(@s, '.',
+ 253  8180 [185]           hex(filcyc shr 4), hex(filcyc and 15));
+ 254  8213 [185]         if full then begin
+ 255  8217 [185]           day   := fildat[0]; { format: bcd}
+ 256  8231 [185]           month := fildat[1];
+ 257  8236 [185]           year  := fildat[2];
+ 258  8247 [185]           write(@s,' ',day shr 4, day and 15);
+ 259  8277 [185]           write(@s,'/',month shr 4, month and 15);
+ 260  8301 [185]           write(@s,'/',year shr 4,year and 15);
+ 261  8325 [185]           write(@s,((filea-filsa+1) shr 8):4);
+ 262  8354 [185]         end;
+ 263  8354 [185]         if entry_deleted then
+ 264  8354 [185]           write(@s, ']')
+ 265  8368 [185]         else if show_deleted then
+ 266  8372 [185]           write(@s,' ');
+ 267  8387 [185]         debug(typesort,s,tentry[ti]);
+ 268  8387 [185]         l := _strlen(s);
+ 269  8399 [185]         if maxlen < l then maxlen := l;
+ 270  8415 [185]         ti:=ti+1
+ 271  8427 [185]       end else { deleted }
+ 272  8437 [185]         sdel:=sdel+(filsiz shr 8);
+ 273  8448 [185]     end else { end mark }
+ 274  8456 [185]     sfree:=TSECTORS-filloc;
+ 275  8463 [185]     index:=index+1
+ 276  8472 [185]   until (index>MAXENT) or (filtyp=TEND);
+ 277  8493 [185]   call(aenddo);
+ 278  8501 [185]   nument:=ti-1;
+ 279  8507 [185]   { fix position of filsiz in string }
+ 280  8512 [185]   { now the lenght of the largest string is known}
+ 281  8512 [185]   if full then begin
+ 282  8516 [185]     for ti := 0 to nument do begin
+ 283  8538 [185]       s := entry[ti];
+ 284  8542 [185]       while _strlen(s) < maxlen do
+ 285  8562 [185]         _strinsc(' ', _strlen(s) - 12, s);
+ 286  8597 [185]     end;
+ 287  8600 [185]   end;
+ 288  8614 [185] 
+ 289  8614 [185] { sort table if requested }
+ 290  8614 [185]   if sortit then sort;
+ 291  8625 [185] 
+ 292  8625 [185]   if nument>=0 then begin
+ 293  8632 [185] 
+ 294  8635 [185] { compute number of columns and spaces between them }
+ 295  8635 [185] 
+ 296  8635 [185]     ncol:=48 div (maxlen+2);
+ 297  8644 [185]     if ncol<1 then ncol:=1;
+ 298  8661 [185]     scol:=48 div ncol;
+ 299  8667 [185]     lines:=nument div ncol;
+ 300  8680 [185] 
+ 301  8689 [185] { display table with columns and rows }
+ 302  8689 [185] 
+ 303  8689 [185]     for row:=0 to lines do begin
+ 304  8708 [185]       for col:=0 to ncol-1 do begin
+ 305  8730 [185]         ti:=row+(lines+1)*col;
+ 306  8741 [185]         if ti<=nument then begin
+ 307  8760 [185]           s:=entry[ti];
+ 308  8767 [185]           write(s);
+ 309  8780 [185]           l:=_strlen(s);
+ 310  8792 [185]           if col<ncol-1 then
+ 311  8806 [185]             for i:=l+1 to scol do
+ 312  8822 [185]               write(' ');
+ 313  8837 [185]         end
+ 314  8851 [185]       end;
+ 315  8851 [185]       writeln
+ 316  8865 [185]     end;
+ 317  8871 [185]   end;
+ 318  8885 [185] 
+ 319  8885 [185] { display info at bottom of table }
+ 320  8885 [185]   ffree:=conv(sfree)/conv(TSECTORS);
+ 321  8893 [185]   fdel:=conv(sdel)/conv(TSECTORS);
+ 322  8909 [185]   writeln('Free:', floor(100.0*ffree+0.5),
+ 323  8943 [185]     '%, deleted:',floor(100.0*fdel+0.5),
+ 324  8977 [185]     '%,',' entries:', index-1, '/',MAXENT);
+ 325  9011 [185] 
+ 326  9011 [185] { Change back to original disk }
+ 327  9011 [185]   if name_given then
+ 328  9011 [185]     _change_disk(cfloppy,1);
+ 329  9030 [185] end.
+ 330  9030 [185] 
+Code length:           9029
 Compiler stack size:   159/400
-Ident stack size:      183/350
+Ident stack size:      188/350

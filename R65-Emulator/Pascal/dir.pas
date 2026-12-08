@@ -20,6 +20,7 @@ of columns which can be displayed and
 displays the directory.
 
 option /S sorts the directory
+       /T sort by type and name
        /F full directory date
        /D include deleted files
 
@@ -59,16 +60,18 @@ mem   filtyp  = $0300: char&;
 
 var default, name_given,
     show_deleted, entry_deleted,
-    sortit, full:             boolean;
+    sortit, full, typesort:   boolean;
     drive, index, i, l, ti:   integer;
     maxlen, nument, col:      integer;
-    ncol, row, nspaces:       integer;
+    ncol, row, scol:          integer;
     sfree,sdel, lines:        integer;
     day, month, year:         integer;
     ffree, fdel:              real;
     s:                        cpnt;
     entry:                    array[MAXENT] of cpnt;
+    tentry:                   array[MAXENT] of char;
     cfloppy, newname:         cpnt;
+    dummych:                  char;
 
 func hex(d:integer):char;
 {***********************}
@@ -104,26 +107,41 @@ end;
 
 proc sort;
 {********}
-var ii,j:integer;
-    savepnt:cpnt;
+var ii,j:    integer;
+    savepnt: cpnt;
+    savetype: char;
+    swap:    boolean;
 begin
   for ii:=0 to nument-1 do
-     for j:=nument-1 downto ii do
-       if smaller(entry[j],entry[j+1]) then begin
-          savepnt:=entry[j];
-          entry[j]:=entry[j+1];
-          entry[j+1]:=savepnt;
-       end;
+    for j:=nument-1 downto ii do begin
+
+      if typesort and (tentry[j]<>tentry[j+1]) then
+        swap:=tentry[j]>tentry[j+1]
+      else
+        swap:=smaller(entry[j],entry[j+1]);
+
+      if swap then begin
+        savepnt:=entry[j];
+        entry[j]:=entry[j+1];
+        entry[j+1]:=savepnt;
+        savetype:=tentry[j];
+        tentry[j]:=tentry[j+1];
+        tentry[j+1]:=savetype;
+      end;
+    end;
 end;
 
-proc filnam_to_str(str: cpnt);
-{****************************}
+func filnam_to_str(str: cpnt): char;
+{**********************************}
 var j: integer;
 begin
   j := 0;
   while (j <= NAMESIZE) and (FILNAM[j] <> ' ') do
   begin
     write(@str, FILNAM[j]);
+    if j<NAMESIZE then
+      if FILNAM[j]= ':' then
+        filnam_to_str := FILNAM[j+1];
     j := j + 1;
   end;
 end;
@@ -136,6 +154,7 @@ begin {main}
   drive := 1;
   FILERR := 0;
   sortit := false;
+  typesort := false;
   full := false;
   show_deleted := false;
   _carg := 0;
@@ -167,15 +186,18 @@ begin {main}
   end;
   { check for options }
   if ARGTYPE[_carg]='s' then begin
-    sortit  := option('S');
-    full    := option('F');
+    sortit := option('S');
+    full := option('F');
     show_deleted := option('D');
-    if not (sortit or full or show_deleted) then
+    typesort := option('T');
+    if not (sortit or full or
+            show_deleted or typesort) then
     begin
-      writeln('option must be /S or /F or /D');
+      writeln('option must be /S, /T, /F or /D');
       exit;
     end;
   end;
+  if typesort then sortit := true;
 
 { read disk name (FILNAM of last directory entry) }
   FILDRV := drive;
@@ -184,7 +206,7 @@ begin {main}
   scyfc := MAXENT;
   call(agetentx);
   checkfilerr;
-  filnam_to_str(cfloppy);
+  dummych := filnam_to_str(cfloppy);
   if name_given then begin
     _change_disk(newname, 1);
     if FILERR<>0 then begin
@@ -220,13 +242,13 @@ begin {main}
       entry_deleted := (fillnk and $80) = $80;
       if not(entry_deleted) or show_deleted then
       begin {not deleted}
-        entry[ti] := _new;
+        entry[ti]  := _new;
         s := entry[ti];
         if entry_deleted then
           write(@s, '[')
         else if show_deleted then
           write(@s, ' ');
-        filnam_to_str(s);
+        tentry[ti] := filnam_to_str(s);
         write(@s, '.',
           hex(filcyc shr 4), hex(filcyc and 15));
         if full then begin
@@ -242,6 +264,7 @@ begin {main}
           write(@s, ']')
         else if show_deleted then
           write(@s,' ');
+        debug(typesort,s,tentry[ti]);
         l := _strlen(s);
         if maxlen < l then maxlen := l;
         ti:=ti+1
@@ -266,25 +289,31 @@ begin {main}
 { sort table if requested }
   if sortit then sort;
 
+  if nument>=0 then begin
+
 { compute number of columns and spaces between them }
-  ncol:=48 div (maxlen+3);
-  nspaces:=(48 div ncol)-maxlen-1;
-  lines:=nument div ncol;
+
+    ncol:=48 div (maxlen+2);
+    if ncol<1 then ncol:=1;
+    scol:=48 div ncol;
+    lines:=nument div ncol;
 
 { display table with columns and rows }
-  for col:=0 to lines do
-  begin
-    for row:=0 to ncol-1 do begin
-      ti:=col+(lines+1)*row;
-      s:=entry[ti];
-      if (ti<=nument) then begin
-        write(s);
-        l := _strlen(s);
-        for i := l + 1 to maxlen + nspaces do
-          write(' ');
-      end
+
+    for row:=0 to lines do begin
+      for col:=0 to ncol-1 do begin
+        ti:=row+(lines+1)*col;
+        if ti<=nument then begin
+          s:=entry[ti];
+          write(s);
+          l:=_strlen(s);
+          if col<ncol-1 then
+            for i:=l+1 to scol do
+              write(' ');
+        end
+      end;
+      writeln
     end;
-    writeln
   end;
 
 { display info at bottom of table }

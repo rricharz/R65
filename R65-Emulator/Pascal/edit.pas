@@ -63,11 +63,18 @@ begin { main }
   end;
   writeln('e');
   FILERR := _emulator(ECEXPORT);
+
   if FILERR<>0 then begin
     error(FILERR);
     writeln;
     exit;
   end;
+
+  if FILCYC=$ff then begin
+    writeln(INVVID,'Cannot edit: FILCYC=FF',NORVID);
+    _abort;
+  end;
+
   FILERR := _emulator(ECEDIT);
   if FILERR<>0 then begin
     if FILERR=$69 then
